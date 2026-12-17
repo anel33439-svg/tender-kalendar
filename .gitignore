@@ -1,0 +1,10 @@
+.worktrees/
+.superpowers/
+node_modules/
+.env
+.env.*
+!.env.example
+.next/
+coverage/
+playwright-report/
+test-results/
