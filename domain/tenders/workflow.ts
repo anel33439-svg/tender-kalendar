@@ -48,12 +48,14 @@ export class TenderWorkflowError extends Error {
   }
 }
 
+export const canTransitionLot = (from: LotStatus, to: LotStatus) => allowedTransitions[from].includes(to);
+
 export function resolveLotTransition(from: LotStatus, transition: LotTransition) {
   const parsed = transitionInput.safeParse(transition);
   if (!parsed.success) throw new TenderWorkflowError("invalid_input");
   const { to, occurredAt } = parsed.data;
   const reason = parsed.data.reason || null;
-  if (!allowedTransitions[from].includes(to)) throw new TenderWorkflowError("invalid_transition");
+  if (!canTransitionLot(from, to)) throw new TenderWorkflowError("invalid_transition");
   if ((to === "declined" || to === "rejected") && reason === null) {
     throw new TenderWorkflowError("reason_required");
   }

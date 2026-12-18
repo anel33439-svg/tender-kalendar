@@ -45,6 +45,7 @@ export const tenderLots = pgTable("tender_lots", {
   organizationId: uuid("organization_id").notNull().references(() => organizations.id),
   noticeId: uuid("notice_id").notNull(),
   lotNumber: varchar("lot_number", { length: 128 }),
+  sourceLotId: varchar("source_lot_id", { length: 128 }),
   title: varchar("title", { length: 500 }).notNull(),
   status: lotStatus("status").notNull().default("found"),
   sourceSubmissionAt: instant("source_submission_at"),
@@ -68,6 +69,7 @@ export const tenderLots = pgTable("tender_lots", {
   }),
   unique("tender_lots_organization_id_uq").on(table.organizationId, table.id),
   unique("tender_lots_notice_lot_number_uq").on(table.organizationId, table.noticeId, table.lotNumber),
+  unique("tender_lots_notice_source_lot_uq").on(table.organizationId, table.noticeId, table.sourceLotId),
 ]);
 
 export const lotDecisions = pgTable("lot_decisions", {

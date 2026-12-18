@@ -33,12 +33,14 @@ it("retains seeded reminder dates when upgrading existing templates and plans fr
     const deadline = new Date("2026-08-28T08:00:00Z");
     const legacyStart = new Date("2026-08-19T08:00:00Z");
     const handoff = new Date("2026-08-25T08:00:00Z");
-    const [oldLot, nextLot] = await db.insert(schema.tenderLots).values([
-      { organizationId: organization.id, noticeId: notice.id, title: "Existing plan",
-        status: "preparation", planStatus: "generated", manualSubmissionAt: deadline },
-      { organizationId: organization.id, noticeId: notice.id, title: "New plan",
-        status: "participating", manualSubmissionAt: deadline },
-    ]).returning();
+    // Seed only columns available at migration 0005.
+    const { rows: [oldLot, nextLot] } = await db.execute<{ id: string }>(sql`
+      insert into tender_lots (organization_id, notice_id, title, status, plan_status, manual_submission_at)
+      values
+        (${organization.id}, ${notice.id}, 'Existing plan', 'preparation', 'generated', ${deadline.toISOString()}),
+        (${organization.id}, ${notice.id}, 'New plan', 'participating', 'not_generated', ${deadline.toISOString()})
+      returning id
+    `);
     const technical: TaskRule = {
       key: "technical_proposal", title: "Техническое предложение", anchor: "submission", executorRole: "engineer",
       duration: { unit: "business_days", amount: 7 }, prerequisites: [],

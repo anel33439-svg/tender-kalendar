@@ -25,7 +25,7 @@ export type TenderNotice = typeof tenderNotices.$inferSelect;
 export type TenderLot = typeof tenderLots.$inferSelect;
 export type CreateNoticeInput = Omit<typeof tenderNotices.$inferInsert, "id" | "organizationId">;
 export type CreateLotInput = Omit<typeof tenderLots.$inferInsert,
-  "id" | "organizationId" | "status" | keyof LotReadinessInput
+  "id" | "organizationId" | "status" | "sourceLotId" | keyof LotReadinessInput
 >;
 export type LotReadinessInput = Partial<Pick<TenderLot, "planStatus" | "documentReadiness" | "bidSecurityStatus">>;
 

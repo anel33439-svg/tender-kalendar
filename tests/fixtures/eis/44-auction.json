@@ -1,0 +1,39 @@
+{
+  "id": "1000000000000000010-v1",
+  "notice": {
+    "registryNumber": "1000000000000000010",
+    "sourceId": "1000000000000000010",
+    "title": "Ventilation installation",
+    "customerName": "Fixture organization",
+    "law": "44_fz",
+    "procedure": "electronic_auction",
+    "sourceUrl": "https://source.example.test/1000000000000000010",
+    "platform": "rts_tender",
+    "platformUrl": "https://platform.example.test/item",
+    "changeMarker": "revision-1",
+    "updatedAt": "2026-08-01T10:00:00+03:00",
+    "cancelled": false,
+    "documentLinks": [],
+    "lots": [
+      {
+        "sourceLotId": "lot-1",
+        "lotNumber": "1",
+        "title": "Ventilation system",
+        "submissionAt": "2026-08-28T11:00:00+03:00",
+        "procedureAt": "2026-08-31T11:00:00+03:00",
+        "bidSecurity": {
+          "amountMinor": 500000,
+          "currency": "RUB"
+        },
+        "contractSecurity": {
+          "amountMinor": 1500000,
+          "currency": "RUB"
+        },
+        "documentLinks": [
+          "https://documents.example.test/notice"
+        ],
+        "cancelled": false
+      }
+    ]
+  }
+}

@@ -5,8 +5,9 @@ import type * as schema from "../../db/schema";
 import { auditLog } from "../../db/schema/audit";
 import { lotReadinessOverrides } from "../../db/schema/documents";
 import { lotParticipationPlans } from "../../db/schema/tasks";
-import { lotDecisions, lotStatusHistory, tenderLots, tenderNotices } from "../../db/schema/tenders";
+import { tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { SpecialistSession } from "../../lib/auth-config";
+import { createSourceOperations } from "../sources/apply-change";
 import { createPlanRepository } from "./plan-repository";
 import {
   lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses,
@@ -14,6 +15,7 @@ import {
 } from "./types";
 import type { CreateLotInput, CreateNoticeInput, LotReadinessInput, LotTransition, TenderLot, TenderNotice } from "./types";
 import { resolveLotTransition, TenderWorkflowError } from "./workflow";
+import { recordLotTransition } from "./workflow-store";
 
 const id = z.uuid();
 const boundedText = (max: number) => z.string().trim().min(1).max(max).refine((value) => !value.includes("\0"));
@@ -73,6 +75,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
   withMembership: <Result>(operation: (tx: TenderConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
   const plans = createPlanRepository<Driver>(organizationId, withMembership);
+  const sources = createSourceOperations<Driver>({ userId, organizationId }, withMembership);
   function noticeFilter(noticeId: string) {
     return and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, parseInput(id, noticeId)));
   }
@@ -136,7 +139,8 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
       if (!lot) throw new TenderWorkflowError("not_found");
       // An explicit submission exception may advance directly from preparation.
       const permittingException = overrideReason !== undefined && lot.status === "preparation" && transition.to === "submitted";
-      const { to, occurredAt, reason, decision } = resolveLotTransition(permittingException ? "ready" : lot.status, transition);
+      const resolved = resolveLotTransition(permittingException ? "ready" : lot.status, transition);
+      const { to, occurredAt } = resolved;
       let documentReadiness: TenderLot["documentReadiness"] | undefined;
       if (to === "ready" || to === "submitted") {
         const { ready } = await plans.packageReadiness(tx, lot);
@@ -153,11 +157,8 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
         if (ready && permittingException) throw new TenderWorkflowError("invalid_transition");
       }
       const [updated] = await tx.update(tenderLots).set({ status: to, documentReadiness }).where(filter).returning();
-      const record = { organizationId, lotId, recordedByUserId: userId, occurredAt, reason };
-      await tx.insert(lotStatusHistory).values({ ...record, fromStatus: lot.status, toStatus: to });
-      if (decision) await tx.insert(lotDecisions).values({ ...record, decision });
+      await recordLotTransition(tx, { organizationId, userId }, lotId, lot.status, resolved);
       if (to === "declined") await plans.closePreliminary(tx, lotId);
-      await writeLotAudit(tx, lotId);
       return updated;
     });
   }
@@ -191,5 +192,6 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
     });
   }
 
-  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, submitLot, ...plans.operations };
+  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, submitLot,
+    ...plans.operations, ...sources };
 }
