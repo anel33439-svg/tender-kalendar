@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { check, foreignKey, integer, jsonb, pgEnum, pgTable, timestamp, unique, uuid, varchar } from "drizzle-orm/pg-core";
-import { durationUnits, executorRoles, scheduleStates, taskAnchors, taskStatuses } from "../../domain/documents/templates";
+import { durationBases, durationUnits, executorRoles, scheduleStates, taskAnchors, taskStatuses } from "../../domain/documents/templates";
 import type { DocumentRule, TaskRule } from "../../domain/documents/templates";
 import { organizations } from "./organizations";
 import { tenderLots, tenderProcedure } from "./tenders";
@@ -8,6 +8,7 @@ import { tenderLots, tenderProcedure } from "./tenders";
 const instant = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 export const executorRole = pgEnum("external_executor_role", executorRoles);
 export const durationUnit = pgEnum("task_duration_unit", durationUnits);
+export const durationBasis = pgEnum("task_duration_basis", durationBases);
 export const anchor = pgEnum("lot_task_anchor", taskAnchors);
 export const phase = pgEnum("lot_task_phase", ["preliminary", "participation"]);
 export const status = pgEnum("lot_task_status", taskStatuses);
@@ -58,6 +59,7 @@ export const lotTasks = pgTable("lot_tasks", {
   plannedStartAt: instant("planned_start_at"),
   durationUnit: durationUnit("duration_unit"),
   durationAmount: integer("duration_amount"),
+  durationBasis: durationBasis("duration_basis").notNull().default("work"),
   scheduleState: scheduleState("schedule_state").notNull(),
   executorRole: executorRole("executor_role"),
   executorLabel: varchar("executor_label", { length: 120 }),

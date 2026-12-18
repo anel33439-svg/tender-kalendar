@@ -57,6 +57,7 @@ export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: Busin
     if (officialDeadlineAt && internalDeadlineAt && officialDeadlineAt < internalDeadlineAt) {
       internalDeadlineAt = officialDeadlineAt;
     }
+    const eventDeadlineAt = internalDeadlineAt;
     for (const successor of successors.get(rule.key) ?? []) {
       const next = schedule(successor);
       const handoff = next.plannedStartAt ?? next.internalDeadlineAt;
@@ -65,10 +66,10 @@ export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: Busin
     let plannedStartAt: Date | null = null;
     let scheduleState: Schedule["scheduleState"] = internalDeadlineAt ? "unconfigured" : "awaiting_date";
     if (internalDeadlineAt && rule.duration) {
-      // Configured lead times use each task's own anchor. Handoff dates
-      // cap that start if a dependent task needs the result even earlier.
-      const anchor = manual && (!officialDeadlineAt || manual < officialDeadlineAt) ? manual : officialDeadlineAt;
-      const result = calculateLatestStart({ anchor: anchor ?? internalDeadlineAt, duration: rule.duration, calendar, now });
+      // Work must fit before the handoff. An event-anchored reminder can be
+      // pulled forward by a handoff, but does not reserve extra days of work.
+      const anchor = rule.durationBasis === "anchor_offset" ? eventDeadlineAt ?? internalDeadlineAt : internalDeadlineAt;
+      const result = calculateLatestStart({ anchor, duration: rule.duration, calendar, now });
       plannedStartAt = result.latestStart > internalDeadlineAt ? internalDeadlineAt : result.latestStart;
       scheduleState = plannedStartAt < now ? "critical_insufficient_time"
         : plannedStartAt.getTime() === now.getTime() ? "due" : "normal";
@@ -80,7 +81,8 @@ export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: Busin
 
   return rules.map((rule) => ({
     key: rule.key, title: rule.title, anchor: rule.anchor, executorRole: rule.executorRole,
-    durationAmount: rule.duration?.amount ?? null, durationUnit: rule.duration?.unit ?? null, ...schedule(rule),
+    durationAmount: rule.duration?.amount ?? null, durationUnit: rule.duration?.unit ?? null,
+    durationBasis: rule.durationBasis ?? "work", ...schedule(rule),
   }));
 }
 
@@ -104,7 +106,10 @@ export function checklistDocumentReadiness(
   if (required.status === "not_applicable") return evaluateDocumentReadiness({
     submissionAt, timezone, present: false, notApplicable: required.comment ?? "",
   });
-  if (required.kind !== "dossier") return required.status === "ready" ? "ready" : "absent";
+  if (required.kind !== "dossier") {
+    if (required.status !== "ready") return "absent";
+    return required.maxAgeDays === null ? "ready" : "unknown_expiry";
+  }
   if (required.status === "needs_correction" || required.status === "in_review" || required.status === "in_progress") {
     return "absent";
   }

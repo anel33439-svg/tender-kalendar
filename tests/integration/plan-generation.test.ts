@@ -108,8 +108,10 @@ describe("lot preparation plans", () => {
     expect(plan.tasks.filter((entry) => entry.key === "tax_certificate")).toEqual([expect.objectContaining({
       id: tax.id, phase: "participation", status: "in_progress", comment: "Запрошена", executorLabel: "Бухгалтерия",
     })]);
-    expect(plan.tasks.find((entry) => entry.key === "technical_proposal")?.internalDeadlineAt)
-      .toEqual(new Date("2026-08-25T08:00:00Z"));
+    expect(plan.tasks.find((entry) => entry.key === "technical_proposal")).toMatchObject({
+      internalDeadlineAt: new Date("2026-08-25T08:00:00Z"),
+      plannedStartAt: new Date("2026-08-19T08:00:00Z"),
+    });
     await expect(scope().updateLotReadiness(id, { documentReadiness: "ready" }))
       .rejects.toMatchObject({ code: "invalid_input" });
     expect(await scope().getLot(id)).toMatchObject({ documentReadiness: "incomplete" });
@@ -176,5 +178,110 @@ describe("lot preparation plans", () => {
         ? { ...item, duration: { unit: "business_days", amount: 1000000 } } : item),
     })).rejects.toMatchObject({ code: "invalid_input" });
     expect((await template()).tasks).toEqual(original.tasks);
+  });
+
+  it("subtracts a predecessor's work duration from the effective dependency handoff", async () => {
+    const original = await template();
+    const { id } = await decisionLot(new Date("2026-02-10T08:00:00Z"));
+    await scope().transitionLot(id, { to: "participating", occurredAt: now });
+    await scope().saveProcedureTemplate(original.id, {
+      documents: original.documents,
+      tasks: [
+        { key: "work", title: "Prepare work", anchor: "submission", executorRole: "engineer",
+          duration: { unit: "calendar_days", amount: 2 }, prerequisites: [] },
+        { key: "review", title: "Review work", anchor: "submission", executorRole: "specialist",
+          duration: { unit: "calendar_days", amount: 4 }, prerequisites: ["work"] },
+      ],
+    });
+    try {
+      const plan = await scope().generateParticipationPlan(id, original.id, new Date("2026-02-05T08:00:00Z"));
+      expect(plan.tasks.find((entry) => entry.key === "work")).toMatchObject({
+        internalDeadlineAt: new Date("2026-02-06T08:00:00Z"),
+        plannedStartAt: new Date("2026-02-04T08:00:00Z"), scheduleState: "critical_insufficient_time",
+      });
+    } finally {
+      await scope().saveProcedureTemplate(original.id, original);
+    }
+  });
+
+  it("skips acquisition of a reusable certificate in both phases and preserves prior work", async () => {
+    const { id: existingLot } = await decisionLot();
+    const { warnings: existingWarnings } = await scope().generateFeasibilityCheck(existingLot, now);
+    const previousTask = existingWarnings.find((entry) => entry.key === "tax_certificate")!;
+    await scope().updatePlanTask(existingLot, previousTask.id, { status: "in_progress", comment: "Requested earlier" });
+
+    const certificate = await scope().upsertDossierDocument({
+      type: "tax_clearance", title: "Reusable certificate", externalUrl: "https://disk.yandex.ru/d/current-tax",
+      issuedOn: "2026-08-20", expiresOn: "2026-08-31",
+    });
+    try {
+      const { id } = await decisionLot();
+      const { warnings } = await scope().generateFeasibilityCheck(id, now);
+      expect(warnings.some((entry) => entry.key === "tax_certificate")).toBe(false);
+      await scope().transitionLot(id, { to: "participating", occurredAt: now });
+      const original = await template();
+      const plan = await scope().generateParticipationPlan(id, original.id, now);
+      expect(plan.tasks.some((entry) => entry.key === "tax_certificate")).toBe(false);
+
+      await scope().transitionLot(existingLot, { to: "participating", occurredAt: now });
+      const preserved = await scope().generateParticipationPlan(existingLot, original.id, now);
+      expect(preserved.tasks.find((entry) => entry.key === "tax_certificate")).toMatchObject({
+        id: previousTask.id, status: "in_progress", comment: "Requested earlier", phase: "participation",
+        plannedStartAt: null, scheduleState: "satisfied_by_dossier",
+      });
+    } finally {
+      await scope().upsertDossierDocument({ id: certificate.id, type: certificate.type, title: certificate.title, externalUrl: null });
+    }
+  });
+
+  it("allows a won lot's contract document to be completed and keeps its submitted package locked", async () => {
+    const { id } = await decisionLot();
+    await scope().transitionLot(id, { to: "participating", occurredAt: now });
+    const { documents } = await scope().generateParticipationPlan(id, (await template()).id, now);
+    await scope().transitionLot(id, { to: "preparation", occurredAt: now });
+    await scope().submitLot(id, { occurredAt: now, overrideReason: "Approved exception" });
+    await scope().transitionLot(id, { to: "procedure", occurredAt: now });
+    await scope().transitionLot(id, { to: "won", occurredAt: now });
+    const contract = documents.find((entry) => entry.key === "contract_security")!;
+    const application = documents.find((entry) => entry.key === "application")!;
+    await expect(scope().updateLotDocument(id, contract.id, { status: "ready" })).resolves.toMatchObject({ status: "ready" });
+    await expect(scope().updateLotDocument(id, application.id, { status: "ready" }))
+      .rejects.toMatchObject({ code: "invalid_transition" });
+  });
+
+  it("rejects adding relative validity to a lot document in a template", async () => {
+    const original = await template();
+    try {
+      await expect(scope().saveProcedureTemplate(original.id, {
+        ...original,
+        // @ts-expect-error Simulate a malformed request that bypasses static typing.
+        documents: original.documents.map((entry) =>
+          entry.key === "technical_proposal" ? { ...entry, maxAgeDays: 5 } : entry),
+      })).rejects.toMatchObject({ code: "invalid_input" });
+    } finally {
+      await scope().saveProcedureTemplate(original.id, original);
+    }
+  });
+
+  it("requires a dossier issue date for relative validity and rejects the rule on a lot document", async () => {
+    const { id } = await decisionLot();
+    const original = await template();
+    await scope().transitionLot(id, { to: "participating", occurredAt: now });
+    const plan = await scope().generateParticipationPlan(id, original.id, now);
+    const tax = plan.documents.find((entry) => entry.key === "tax_clearance")!;
+    const proposal = plan.documents.find((entry) => entry.key === "technical_proposal")!;
+    const certificate = await scope().upsertDossierDocument({
+      type: "tax_clearance", title: "Dossier without an issue date", externalUrl: "https://disk.yandex.ru/d/tax-unknown",
+      expiresOn: "2026-08-31",
+    });
+    try {
+      await scope().updateLotDocument(id, tax.id, { dossierDocumentId: certificate.id, maxAgeDays: 5 });
+      expect((await scope().getLotPackageReadiness(id)).documents.find((entry) => entry.id === tax.id)?.readiness)
+        .toBe("unknown_expiry");
+      await expect(scope().updateLotDocument(id, proposal.id, { maxAgeDays: 5, status: "ready" }))
+        .rejects.toMatchObject({ code: "invalid_input" });
+    } finally {
+      await scope().upsertDossierDocument({ id: certificate.id, type: certificate.type, title: certificate.title, externalUrl: null });
+    }
   });
 });

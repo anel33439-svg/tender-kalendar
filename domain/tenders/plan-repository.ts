@@ -14,9 +14,9 @@ import {
   boundedText, defaultProcedureRules, documentStatuses, dossierTypes, executorRoles, externalUrl,
   procedureTemplateInput, taskStatuses,
 } from "../documents/templates";
-import type { ProcedureTemplateInput } from "../documents/templates";
+import type { ProcedureTemplateInput, TaskRule } from "../documents/templates";
 import { checklistDocumentReadiness, dossierReadiness, scheduleTasks, submissionDeadline } from "./plan";
-import type { FeasibilityResult, ParticipationPlan } from "./plan";
+import type { DossierDocument, FeasibilityResult, ParticipationPlan } from "./plan";
 import { tenderProcedures } from "./types";
 import type { TenderLot } from "./types";
 import { TenderWorkflowError } from "./workflow";
@@ -78,6 +78,20 @@ export async function seedProcedureDefaults<Driver extends PgQueryResultHKT>(
   }))).onConflictDoNothing({ target: [procedureTemplates.organizationId, procedureTemplates.procedure] });
 }
 
+function dossierSatisfiesTask(
+  rule: TaskRule, entries: DossierDocument[], lot: TenderLot, timezone: string,
+  template: typeof procedureTemplates.$inferSelect,
+) {
+  if (!rule.dossierType) return false;
+  const requirement = template.documents.find((document) => document.kind === "dossier" && document.key === rule.dossierType);
+  return dossierReadiness(
+    entries.filter((entry) => entry.type === rule.dossierType), submissionDeadline(lot), timezone, requirement?.maxAgeDays,
+  ) === "ready";
+}
+
+const canEditSubmissionPackage = (lot: TenderLot) =>
+  ["participating", "preparation", "ready"].includes(lot.status);
+
 export function createPlanRepository<Driver extends PgQueryResultHKT>(
   organizationId: string,
   withMembership: <Result>(operation: (tx: PlanConnection<Driver>) => Promise<Result>) => Promise<Result>,
@@ -100,7 +114,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
 
   async function requireEditablePlan(tx: PlanConnection<Driver>, lotId: string) {
     const lot = await lockLot(tx, lotId);
-    if (!["participating", "preparation", "ready"].includes(lot.status)) {
+    if (!canEditSubmissionPackage(lot)) {
       throw new TenderWorkflowError("invalid_transition");
     }
     const [plan] = await tx.select().from(lotParticipationPlans).where(planFilter(lotId));
@@ -160,10 +174,8 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       const template = await matchingTemplate(tx, lot);
       const businessCalendar = await calendar(tx);
       const dossier = await tx.select().from(dossierDocuments).where(dossierFilter);
-      const earlyRules = template.tasks.filter((rule) => rule.preliminary && rule.duration && (!rule.dossierType ||
-        dossierReadiness(dossier.filter((entry) => entry.type === rule.dossierType), submissionDeadline(lot),
-          businessCalendar.timezone, template.documents.find((document) => document.key === rule.dossierType)?.maxAgeDays)
-          !== "ready"));
+      const earlyRules = template.tasks.filter((rule) => rule.preliminary && rule.duration &&
+        !dossierSatisfiesTask(rule, dossier, lot, businessCalendar.timezone, template));
       const critical = scheduleTasks(earlyRules, lot, businessCalendar, now)
         .filter((task) => task.scheduleState === "critical_insufficient_time");
       for (const task of critical) {
@@ -213,12 +225,24 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         return readPlan(tx, existing);
       }
       const template = await matchingTemplate(tx, lot, templateId);
-      const scheduled = scheduleTasks(template.tasks, lot, await calendar(tx), now);
       const [plan] = await tx.insert(lotParticipationPlans).values({ organizationId, lotId, templateId }).returning();
       const preliminary = await tx.select().from(lotTasks).where(and(
         tasksFilter(lotId), eq(lotTasks.phase, "preliminary"),
       ));
       const earlyByKey = new Map(preliminary.map((task) => [task.key, task]));
+      const businessCalendar = await calendar(tx);
+      const dossier = await tx.select().from(dossierDocuments).where(dossierFilter).for("share");
+      const satisfied = new Set(template.tasks.filter((rule) =>
+        dossierSatisfiesTask(rule, dossier, lot, businessCalendar.timezone, template)).map((rule) => rule.key));
+      const activeRules = template.tasks.filter((rule) => !satisfied.has(rule.key))
+        .map((rule) => ({ ...rule, prerequisites: rule.prerequisites.filter((key) => !satisfied.has(key)) }));
+      const scheduled = scheduleTasks(activeRules, lot, businessCalendar, now);
+      for (const { key, id } of preliminary) {
+        if (!satisfied.has(key)) continue;
+        await tx.update(lotTasks).set({
+          phase: "participation", plannedStartAt: null, scheduleState: "satisfied_by_dossier",
+        }).where(and(tasksFilter(lotId), eq(lotTasks.id, id)));
+      }
       const taskIdByKey = new Map<string, string>();
       for (const task of scheduled) {
         const earlyTask = earlyByKey.get(task.key);
@@ -226,12 +250,12 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
           ? await tx.update(lotTasks).set({
             anchor: task.anchor, officialDeadlineAt: task.officialDeadlineAt, internalDeadlineAt: task.internalDeadlineAt,
             plannedStartAt: task.plannedStartAt, scheduleState: task.scheduleState, durationUnit: task.durationUnit,
-            durationAmount: task.durationAmount, phase: "participation",
+            durationAmount: task.durationAmount, durationBasis: task.durationBasis, phase: "participation",
           }).where(and(tasksFilter(lotId), eq(lotTasks.id, earlyTask.id))).returning()
           : await tx.insert(lotTasks).values({ ...task, organizationId, lotId, phase: "participation" }).returning();
         taskIdByKey.set(task.key, saved.id);
       }
-      const dependencies = template.tasks.flatMap(({ key, prerequisites }) => prerequisites.map((prerequisite) => ({
+      const dependencies = activeRules.flatMap(({ key, prerequisites }) => prerequisites.map((prerequisite) => ({
         organizationId, lotId, taskId: taskIdByKey.get(key)!, prerequisiteId: taskIdByKey.get(prerequisite)!,
       })));
       if (dependencies.length) await tx.insert(lotTaskDependencies).values(dependencies);
@@ -311,11 +335,17 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
 
   function updateLotDocument(lotId: string, documentId: string, input: z.input<typeof documentPatch>) {
     return withMembership(async (tx) => {
-      const lot = await requireEditablePlan(tx, lotId);
+      const lot = await lockLot(tx, lotId);
       const data = parsePlanValue(documentPatch, input);
       const filter = and(documentsFilter(lotId), eq(lotRequiredDocuments.id, parsePlanValue(id, documentId)));
       const [existing] = await tx.select().from(lotRequiredDocuments).where(filter);
       if (!existing) throw new TenderWorkflowError("not_found");
+      if (!canEditSubmissionPackage(lot) && !(lot.status === "won" && existing.stage === "contract")) {
+        throw new TenderWorkflowError("invalid_transition");
+      }
+      if (data.maxAgeDays != null && existing.kind !== "dossier") {
+        throw new TenderWorkflowError("invalid_input");
+      }
       if ((data.status ?? existing.status) === "not_applicable" && !(data.comment === undefined ? existing.comment : data.comment)) {
         throw new TenderWorkflowError("reason_required");
       }
@@ -328,7 +358,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       }
       const [saved] = Object.values(data).some((value) => value !== undefined)
         ? await tx.update(lotRequiredDocuments).set(data).where(filter).returning() : [existing];
-      await refreshSummary(tx, lot);
+      if (existing.stage === "submission") await refreshSummary(tx, lot);
       return saved;
     });
   }
