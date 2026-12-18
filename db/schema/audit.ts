@@ -1,8 +1,8 @@
 import { index, pgEnum, pgTable, timestamp, uuid } from "drizzle-orm/pg-core";
 import { organizations } from "./organizations";
 
-export const auditAction = pgEnum("audit_action", ["lot.update", "organization.rename"]);
-export const auditObjectType = pgEnum("audit_object_type", ["lot", "organization"]);
+export const auditAction = pgEnum("audit_action", ["lot.update", "organization.rename", "readiness.override"]);
+export const auditObjectType = pgEnum("audit_object_type", ["lot", "organization", "readiness_override"]);
 
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),

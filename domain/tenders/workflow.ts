@@ -35,6 +35,7 @@ const errorMessages = {
   invalid_input: "Invalid tender input",
   invalid_transition: "This lot transition is not available",
   reason_required: "A reason is required for this outcome",
+  package_incomplete: "The required submission package is incomplete",
   not_found: "Tender record not found",
   conflict: "A tender record with this reference already exists",
   storage_failure: "Unable to complete the tender operation",

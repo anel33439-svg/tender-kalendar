@@ -1,6 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getEnv } from "../lib/env";
+import { seedProcedureDefaults } from "../domain/tenders/plan-repository";
 import type { AppEnv } from "../lib/env";
 import { createPrivilegedDb } from "./privileged";
 import { pilot } from "./pilot";
@@ -43,6 +44,7 @@ export async function seedPilot<DriverResult extends PgQueryResultHKT>(
         eq(users.id, specialistId), isNull(users.workingEmail), isNull(users.yandexSubject),
       ));
     }
+    await seedProcedureDefaults(tx, organizationId);
   });
 }
 

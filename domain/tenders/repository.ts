@@ -3,8 +3,11 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type * as schema from "../../db/schema";
 import { auditLog } from "../../db/schema/audit";
+import { lotReadinessOverrides } from "../../db/schema/documents";
+import { lotParticipationPlans } from "../../db/schema/tasks";
 import { lotDecisions, lotStatusHistory, tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { SpecialistSession } from "../../lib/auth-config";
+import { createPlanRepository } from "./plan-repository";
 import {
   lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses,
   tenderLaws, tenderPlatforms, tenderProcedures, tenderSources,
@@ -69,6 +72,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
   { userId, organizationId }: SpecialistSession,
   withMembership: <Result>(operation: (tx: TenderConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
+  const plans = createPlanRepository<Driver>(organizationId, withMembership);
   function noticeFilter(noticeId: string) {
     return and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, parseInput(id, noticeId)));
   }
@@ -125,30 +129,67 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
     });
   }
 
-  function transitionLot(lotId: string, transition: LotTransition): Promise<TenderLot> {
+  function runTransition(lotId: string, transition: LotTransition, overrideReason?: string): Promise<TenderLot> {
     return withMembership(async (tx) => {
       const filter = lotFilter(lotId);
-      const [lot] = await tx.select({ status: tenderLots.status }).from(tenderLots).where(filter).for("update");
+      const [lot] = await tx.select().from(tenderLots).where(filter).for("update");
       if (!lot) throw new TenderWorkflowError("not_found");
-      const { to, occurredAt, reason, decision } = resolveLotTransition(lot.status, transition);
-      const [updated] = await tx.update(tenderLots).set({ status: to }).where(filter).returning();
+      // An explicit submission exception may advance directly from preparation.
+      const permittingException = overrideReason !== undefined && lot.status === "preparation" && transition.to === "submitted";
+      const { to, occurredAt, reason, decision } = resolveLotTransition(permittingException ? "ready" : lot.status, transition);
+      let documentReadiness: TenderLot["documentReadiness"] | undefined;
+      if (to === "ready" || to === "submitted") {
+        const { ready } = await plans.packageReadiness(tx, lot);
+        documentReadiness = ready ? "ready" : "incomplete";
+        if (!ready && overrideReason === undefined) throw new TenderWorkflowError("package_incomplete");
+        if (!ready) {
+          const [override] = await tx.insert(lotReadinessOverrides).values({
+            organizationId, lotId, recordedByUserId: userId, occurredAt, reason: overrideReason!,
+          }).returning({ id: lotReadinessOverrides.id });
+          await tx.insert(auditLog).values({
+            organizationId, userId, action: "readiness.override", objectType: "readiness_override", objectId: override.id,
+          });
+        }
+        if (ready && permittingException) throw new TenderWorkflowError("invalid_transition");
+      }
+      const [updated] = await tx.update(tenderLots).set({ status: to, documentReadiness }).where(filter).returning();
       const record = { organizationId, lotId, recordedByUserId: userId, occurredAt, reason };
       await tx.insert(lotStatusHistory).values({ ...record, fromStatus: lot.status, toStatus: to });
       if (decision) await tx.insert(lotDecisions).values({ ...record, decision });
+      if (to === "declined") await plans.closePreliminary(tx, lotId);
       await writeLotAudit(tx, lotId);
       return updated;
     });
+  }
+
+  function transitionLot(lotId: string, transition: LotTransition): Promise<TenderLot> {
+    return runTransition(lotId, transition);
+  }
+
+  async function submitLot(lotId: string, input: { occurredAt: Date; overrideReason?: string }): Promise<TenderLot> {
+    const parsed = parseInput(z.object({ occurredAt: z.date(), overrideReason: z.string().optional() }), input);
+    const reason = parsed.overrideReason === undefined ? undefined : boundedText(1000).safeParse(parsed.overrideReason);
+    if (reason && !reason.success) throw new TenderWorkflowError("reason_required");
+    return runTransition(lotId, { to: "submitted", occurredAt: parsed.occurredAt }, reason?.data);
   }
 
   function updateLotReadiness(lotId: string, input: LotReadinessInput): Promise<TenderLot> {
     return withMembership(async (tx) => {
       const readiness = parseInput(lotReadinessInput, input);
-      const [updated] = await tx.update(tenderLots).set(readiness).where(lotFilter(lotId)).returning();
-      if (!updated) throw new TenderWorkflowError("not_found");
+      const filter = lotFilter(lotId);
+      const [lot] = await tx.select({ id: tenderLots.id }).from(tenderLots).where(filter).for("update");
+      if (!lot) throw new TenderWorkflowError("not_found");
+      if (readiness.documentReadiness !== undefined || readiness.planStatus !== undefined) {
+        const [plan] = await tx.select({ id: lotParticipationPlans.id }).from(lotParticipationPlans)
+          .where(and(eq(lotParticipationPlans.organizationId, organizationId), eq(lotParticipationPlans.lotId, lotId)));
+        // The Task 5 summary is a fallback for lots created without a plan.
+        if (plan) throw new TenderWorkflowError("invalid_input");
+      }
+      const [updated] = await tx.update(tenderLots).set(readiness).where(filter).returning();
       await writeLotAudit(tx, lotId);
       return updated;
     });
   }
 
-  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness };
+  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, submitLot, ...plans.operations };
 }

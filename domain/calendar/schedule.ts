@@ -7,6 +7,12 @@ interface LeadTimeDefaults {
   check?: DurationRule;
 }
 
+export const maximumDuration: Record<DurationRule["unit"], number> = {
+  business_days: 366,
+  calendar_days: 366,
+  hours: 366 * 24,
+};
+
 export const defaultLeadTimes = {
   taxCertificate: { start: { unit: "business_days", amount: 10 } },
   bidSecurity: { start: { unit: "business_days", amount: 5 } },
@@ -34,8 +40,9 @@ export function subtractDuration(
   { unit, amount }: DurationRule,
   calendar: BusinessCalendar,
 ): Date {
-  if (!Number.isSafeInteger(amount) || amount < 0) {
-    throw new RangeError("A duration must be a nonnegative safe integer");
+  if (!Object.hasOwn(maximumDuration, unit) || !Number.isSafeInteger(amount) ||
+      amount < 0 || amount > maximumDuration[unit]) {
+    throw new RangeError("Duration is outside the supported range");
   }
   const instant = Temporal.Instant.fromEpochMilliseconds(anchor.getTime());
   if (amount === 0) return new Date(instant.epochMilliseconds);
