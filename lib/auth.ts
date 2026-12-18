@@ -8,10 +8,13 @@ import { getEnv } from "./env";
 
 let db: Db | undefined;
 
+export function getApplicationDb() {
+  return db ??= createDb(getEnv().DATABASE_URL);
+}
+
 const nextAuth = NextAuth(() => {
   const env = getEnv();
-  db ??= createDb(env.DATABASE_URL);
-  return createSpecialistAuthConfig(env, db);
+  return createSpecialistAuthConfig(env, getApplicationDb());
 });
 
 export const { handlers, signIn } = nextAuth;

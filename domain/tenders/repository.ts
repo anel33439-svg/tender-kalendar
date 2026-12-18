@@ -8,6 +8,7 @@ import { lotParticipationPlans } from "../../db/schema/tasks";
 import { tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { SpecialistSession } from "../../lib/auth-config";
 import { createSourceOperations } from "../sources/apply-change";
+import { createDashboardRepository } from "./dashboard-repository";
 import { createPlanRepository } from "./plan-repository";
 import {
   lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses,
@@ -76,6 +77,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
 ) {
   const plans = createPlanRepository<Driver>(organizationId, withMembership);
   const sources = createSourceOperations<Driver>({ userId, organizationId }, withMembership);
+  const dashboard = createDashboardRepository<Driver>(organizationId, withMembership);
   function noticeFilter(noticeId: string) {
     return and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, parseInput(id, noticeId)));
   }
@@ -113,6 +115,23 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
       const [lot] = await tx.insert(tenderLots).values({ ...data, organizationId }).onConflictDoNothing().returning();
       if (!lot) throw new TenderWorkflowError("conflict");
       return lot;
+    });
+  }
+
+  function createManualTender(input: CreateNoticeInput, rows: Omit<CreateLotInput, "noticeId">[]) {
+    return withMembership(async (tx) => {
+      const data = parseInput(createNoticeInput, { ...input, source: "manual" });
+      if (rows.length < 1 || rows.length > 20) throw new TenderWorkflowError("invalid_input");
+      const [notice] = await tx.insert(tenderNotices).values({ ...data, organizationId }).onConflictDoNothing().returning();
+      if (!notice) throw new TenderWorkflowError("conflict");
+      const lots = rows.map((row) => {
+        const lot = parseInput(createLotInput, { ...row, noticeId: notice.id });
+        if (sourceDateKeys.some((key) => lot[key] != null)) throw new TenderWorkflowError("invalid_input");
+        return { ...lot, organizationId };
+      });
+      const savedLots = await tx.insert(tenderLots).values(lots).onConflictDoNothing().returning();
+      if (savedLots.length !== lots.length) throw new TenderWorkflowError("conflict");
+      return { notice, lots: savedLots };
     });
   }
 
@@ -191,5 +210,5 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
   }
 
   return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, submitLot,
-    ...plans.operations, ...sources };
+    ...plans.operations, ...sources, ...dashboard, createManualTender };
 }

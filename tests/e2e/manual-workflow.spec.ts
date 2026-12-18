@@ -1,0 +1,88 @@
+import { expect, test } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { signInSpecialist } from "./dashboard-session";
+
+test.beforeEach(async ({ context, baseURL }) => {
+  await signInSpecialist(context, baseURL!);
+});
+
+test("records a signed contract for one manual lot and leaves its sibling untouched", async ({ page }) => {
+  const reference = randomUUID();
+  const primaryLot = "Монтаж вентиляции " + reference.slice(0, 8);
+  const siblingLot = "Балансировка системы " + reference.slice(0, 8);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/attention$/);
+  await page.getByRole("link", { name: "Добавить тендер" }).click();
+  await page.getByLabel("Предмет закупки").fill("Монтаж систем вентиляции");
+  await page.getByLabel("Заказчик").fill("Учебная организация");
+  await page.getByLabel("Номер закупки").fill("ВЕНТ-" + reference);
+  await page.getByLabel("Название лота").fill(primaryLot);
+  await page.getByLabel("Окончание подачи").fill("2035-02-07T12:00");
+  await page.getByRole("button", { name: "Добавить лот" }).click();
+  const siblingForm = page.getByRole("group", { name: "Лот 2" });
+  await siblingForm.getByLabel("Название лота").fill(siblingLot);
+  await siblingForm.getByLabel("Окончание подачи").fill("2035-02-08T12:00");
+  await page.getByRole("button", { name: "Сохранить закупку" }).click();
+
+  await page.getByRole("link", { name: primaryLot, exact: true }).click();
+  await expect(page.getByRole("heading", { name: primaryLot })).toBeVisible();
+  for (const action of ["Начать оценку", "Передать директору"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+  }
+  await page.getByLabel("Когда директор принял решение").fill("2026-12-18T09:00");
+  await page.getByRole("button", { name: "Зафиксировать участие", exact: true }).click();
+  await page.getByRole("button", { name: "Создать план", exact: true }).click();
+
+  const proposal = page.getByRole("group", { name: "Техническое предложение" });
+  await proposal.getByLabel("Состояние документа").selectOption("ready");
+  await proposal.getByRole("button", { name: "Сохранить документ" }).click();
+
+  await page.getByLabel("Состояние обеспечения").selectOption("deposit_transferred");
+  await page.getByRole("button", { name: "Сохранить обеспечение" }).click();
+  await expect(page.getByRole("button", { name: "Сохранить обеспечение" })).toBeEnabled();
+  await page.reload();
+  await expect(page.getByLabel("Состояние обеспечения")).toHaveValue("deposit_transferred");
+  await expect(proposal.getByLabel("Состояние документа")).toHaveValue("ready");
+
+  await page.getByText("Подать с объяснением", { exact: true }).click();
+  await expect(page.getByLabel("Причина подачи с неполным пакетом")).toBeVisible();
+  await page.getByLabel("Причина подачи с неполным пакетом").fill("Решение директора зафиксировано вне сервиса");
+  await page.getByRole("button", { name: "Зафиксировать подачу" }).click();
+  for (const action of ["Начать процедуру", "Зафиксировать победу", "Зафиксировать подписание"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+  }
+  await expect(page.getByLabel("Статус лота")).toContainText("Контракт подписан");
+  await page.getByRole("navigation").getByRole("link", { name: "Тендеры" }).click();
+  await page.getByRole("link", { name: siblingLot, exact: true }).click();
+  await expect(page.getByLabel("Статус лота")).toContainText("Найден");
+  await expect(page.getByRole("button", { name: "Начать оценку" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Техническое предложение" })).toHaveCount(0);
+});
+
+test("keeps both lots available for correction when their numbers conflict", async ({ page }) => {
+  await page.goto("/tenders?add=1");
+  await page.getByLabel("Предмет закупки").fill("Настройка автоматики");
+  await page.getByRole("group", { name: "Лот 1" }).getByLabel("Название лота").fill("Автоматика первого корпуса");
+  await page.getByRole("button", { name: "Добавить лот" }).click();
+  const sibling = page.getByRole("group", { name: "Лот 2" });
+  await sibling.getByLabel("Название лота").fill("Автоматика второго корпуса");
+  await sibling.getByLabel("Номер лота").fill("1");
+  await page.getByRole("button", { name: "Сохранить закупку" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Проверьте номер закупки и лотов");
+  await expect(page.getByLabel("Предмет закупки")).toHaveValue("Настройка автоматики");
+  await expect(sibling.getByLabel("Название лота")).toHaveValue("Автоматика второго корпуса");
+});
+
+test("puts the most urgent work first, even when another lot has an earlier deadline", async ({ page }) => {
+  await page.goto("/attention");
+  const queue = page.getByRole("list", { name: "Очередь действий" });
+  await expect(queue).toBeVisible();
+  const labels = await queue.locator("[data-risk]").evaluateAll((rows) =>
+    [...new Set(rows.map((row) => row.getAttribute("data-risk")))]
+  );
+  expect(labels).toEqual(["critical", "source", "due", "expiring", "owner", "upcoming"]);
+  const first = queue.getByRole("listitem").first();
+  await expect(first).toContainText("Не хватает времени");
+  await first.getByRole("link").click();
+  await expect(page).toHaveURL(/\/tenders\/[0-9a-f-]+/);
+});

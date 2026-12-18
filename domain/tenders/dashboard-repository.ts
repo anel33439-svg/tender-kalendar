@@ -1,0 +1,61 @@
+import { and, asc, eq } from "drizzle-orm";
+import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { lotRequiredDocuments, dossierDocuments } from "../../db/schema/documents";
+import { sourceChanges } from "../../db/schema/sources";
+import { lotTasks } from "../../db/schema/tasks";
+import { lotDecisions, lotStatusHistory, tenderLots, tenderNotices } from "../../db/schema/tenders";
+import type { PlanConnection } from "./plan-repository";
+import { TenderWorkflowError } from "./workflow";
+
+export function createDashboardRepository<Driver extends PgQueryResultHKT>(
+  organizationId: string,
+  withMembership: <Result>(operation: (tx: PlanConnection<Driver>) => Promise<Result>) => Promise<Result>,
+) {
+  function getDashboardData() {
+    return withMembership(async (tx) => {
+      const lots = await tx.select({ lot: tenderLots, notice: tenderNotices }).from(tenderLots)
+        .innerJoin(tenderNotices, and(eq(tenderLots.noticeId, tenderNotices.id),
+          eq(tenderLots.organizationId, tenderNotices.organizationId)))
+        .where(eq(tenderLots.organizationId, organizationId))
+        .orderBy(asc(tenderNotices.title), asc(tenderLots.lotNumber), asc(tenderLots.id));
+      const tasks = await tx.select().from(lotTasks).where(eq(lotTasks.organizationId, organizationId));
+      const checklist = await tx.select().from(lotRequiredDocuments).where(eq(lotRequiredDocuments.organizationId, organizationId));
+      const dossier = await tx.select().from(dossierDocuments).where(eq(dossierDocuments.organizationId, organizationId));
+      const changes = await tx.select().from(sourceChanges).where(and(eq(sourceChanges.organizationId, organizationId),
+        eq(sourceChanges.reviewState, "review_required")));
+      return { lots, tasks, checklist, dossier, changes };
+    });
+  }
+
+  function getLotHistory(lotId: string) {
+    return withMembership(async (tx) => {
+      const decisions = await tx.select().from(lotDecisions)
+        .where(and(eq(lotDecisions.organizationId, organizationId), eq(lotDecisions.lotId, lotId)))
+        .orderBy(asc(lotDecisions.enteredAt), asc(lotDecisions.id));
+      const events = await tx.select().from(lotStatusHistory)
+        .where(and(eq(lotStatusHistory.organizationId, organizationId), eq(lotStatusHistory.lotId, lotId)))
+        .orderBy(asc(lotStatusHistory.enteredAt), asc(lotStatusHistory.id));
+      const tasks = await tx.select().from(lotTasks)
+        .where(and(eq(lotTasks.organizationId, organizationId), eq(lotTasks.lotId, lotId)))
+        .orderBy(asc(lotTasks.key));
+      const siblings = await tx.select({ id: tenderLots.id, title: tenderLots.title, lotNumber: tenderLots.lotNumber })
+        .from(tenderLots)
+        .where(and(eq(tenderLots.organizationId, organizationId), eq(tenderLots.noticeId,
+          tx.select({ noticeId: tenderLots.noticeId }).from(tenderLots)
+            .where(and(eq(tenderLots.organizationId, organizationId), eq(tenderLots.id, lotId))))))
+        .orderBy(asc(tenderLots.lotNumber), asc(tenderLots.id));
+      return { decisions, events, tasks, siblings };
+    });
+  }
+
+  function reviewSourceChange(changeId: string) {
+    return withMembership(async (tx) => {
+      const [change] = await tx.update(sourceChanges).set({ reviewState: "reviewed" })
+        .where(and(eq(sourceChanges.organizationId, organizationId), eq(sourceChanges.id, changeId)))
+        .returning({ id: sourceChanges.id });
+      if (!change) throw new TenderWorkflowError("not_found");
+    });
+  }
+
+  return { getDashboardData, getLotHistory, reviewSourceChange };
+}
