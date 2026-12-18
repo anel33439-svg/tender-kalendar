@@ -5,6 +5,7 @@ import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-ca
 import type { CalendarDayInput } from "../domain/calendar/types";
 import { createTenderRepository } from "../domain/tenders/repository";
 import type { LotTransition } from "../domain/tenders/types";
+import { TenderWorkflowError } from "../domain/tenders/workflow";
 import type { SpecialistSession } from "../lib/auth-config";
 import { createPrivilegedDb } from "./privileged";
 import { pilot } from "./pilot";
@@ -202,10 +203,18 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
     const tenders = createTenderRepository<DriverResult>(
       { userId, organizationId },
-      (operation) => db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, true);
-        return operation(tx);
-      }),
+      async (operation) => {
+        try {
+          return await db.transaction(async (tx) => {
+            await requireMembership(tx, userId, organizationId, true);
+            return operation(tx);
+          });
+        } catch (error) {
+          if (error instanceof OrganizationScopeError || error instanceof TenderWorkflowError) throw error;
+          // Driver errors can contain SQL parameters. Translate only after rollback.
+          throw new TenderWorkflowError("storage_failure");
+        }
+      },
     );
     return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, ...tenders };
   }

@@ -176,7 +176,7 @@ describe("organization-scoped tender lots", () => {
   it("rolls back invalid decisions without changing the lot, history or audit", async () => {
     const lot = await createDecisionLot();
     await expect(scopeA().transitionLot(lot.id, { to: "declined", occurredAt, reason: "  " }))
-      .rejects.toBeInstanceOf(TenderWorkflowError);
+      .rejects.toMatchObject({ name: "TenderWorkflowError", code: "reason_required" });
     const history = await testDb.privilegedDb.select().from(lotStatusHistory).where(eq(lotStatusHistory.lotId, lot.id));
     const audits = await testDb.privilegedDb.select().from(auditLog).where(eq(auditLog.objectId, lot.id));
     const decisions = await testDb.privilegedDb.select().from(lotDecisions).where(eq(lotDecisions.lotId, lot.id));
@@ -204,6 +204,29 @@ describe("organization-scoped tender lots", () => {
     expect((await scopeA().getLot(lot.id))?.status).toBe("awaiting_decision");
     expect(await privilegedDb.select().from(lotDecisions).where(eq(lotDecisions.lotId, lot.id))).toHaveLength(0);
     expect(await privilegedDb.select().from(lotStatusHistory).where(eq(lotStatusHistory.lotId, lot.id))).toHaveLength(2);
+  });
+
+  it("reports a failed decision insert without exposing the reason and rolls back the transition", async () => {
+    const lot = await createDecisionLot();
+    const { privilegedDb } = testDb;
+    const reason = "Synthetic confidential decision reason";
+    await privilegedDb.execute(sql.raw(
+      `ALTER TABLE lot_decisions ADD CONSTRAINT test_reject_tender_decision CHECK (lot_id <> '${lot.id}')`,
+    ));
+    try {
+      const transition = scopeA().transitionLot(lot.id, { to: "declined", occurredAt, reason });
+      await expect(transition).rejects.not.toThrow(reason);
+      await expect(transition).rejects.toMatchObject({
+        name: "TenderWorkflowError", code: "storage_failure", message: "Unable to complete the tender operation",
+      });
+      await expect(transition).rejects.not.toHaveProperty("cause");
+    } finally {
+      await privilegedDb.execute(sql`ALTER TABLE lot_decisions DROP CONSTRAINT test_reject_tender_decision`);
+    }
+    expect((await scopeA().getLot(lot.id))?.status).toBe("awaiting_decision");
+    expect(await privilegedDb.select().from(lotDecisions).where(eq(lotDecisions.lotId, lot.id))).toHaveLength(0);
+    expect(await privilegedDb.select().from(lotStatusHistory).where(eq(lotStatusHistory.lotId, lot.id))).toHaveLength(2);
+    expect(await privilegedDb.select().from(auditLog).where(eq(auditLog.objectId, lot.id))).toHaveLength(2);
   });
 
   it("commits only one of two competing director decisions", async () => {

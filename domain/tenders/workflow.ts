@@ -37,6 +37,7 @@ const errorMessages = {
   reason_required: "A reason is required for this outcome",
   not_found: "Tender record not found",
   conflict: "A tender record with this reference already exists",
+  storage_failure: "Unable to complete the tender operation",
 };
 
 export class TenderWorkflowError extends Error {
