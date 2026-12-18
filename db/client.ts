@@ -1,9 +1,13 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
+import type { CalendarDayInput } from "../domain/calendar/types";
 import { createPrivilegedDb } from "./privileged";
 import * as schema from "./schema";
-import { auditAction, auditLog, auditObjectType, organizationMembers, organizations } from "./schema";
+import {
+  auditAction, auditLog, auditObjectType, businessCalendarDays, organizationMembers, organizations,
+} from "./schema";
 import type { AuditEventInput, OrganizationMembership } from "./schema";
 
 export type { AuditEventInput, OrganizationMembership } from "./schema";
@@ -14,6 +18,18 @@ const auditPayload = z.object({
   objectType: z.enum(auditObjectType.enumValues),
   objectId: z.uuid(),
 });
+const calendarDayInput = z.object({
+  date: z.string(),
+  isBusinessDay: z.boolean(),
+  source: z.string().trim().min(1),
+  verifiedAt: z.date().nullable(),
+});
+const calendarDayFields = {
+  date: businessCalendarDays.date,
+  isBusinessDay: businessCalendarDays.isBusinessDay,
+  source: businessCalendarDays.source,
+  verifiedAt: businessCalendarDays.verifiedAt,
+};
 
 export class OrganizationScopeError extends Error {
   constructor() {
@@ -64,6 +80,12 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
   function forOrganization(userId: string, organizationId: string) {
     const organizationFilter = eq(organizations.id, organizationId);
+    const calendarFilter = eq(businessCalendarDays.organizationId, organizationId);
+
+    function selectCalendarDays(connection: Pick<typeof db, "select">) {
+      return connection.select(calendarDayFields).from(businessCalendarDays)
+        .where(calendarFilter).orderBy(businessCalendarDays.date);
+    }
 
     async function getOrganization() {
       return db.transaction(async (tx) => {
@@ -87,7 +109,49 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
       });
     }
 
-    return { getOrganization, renameOrganization };
+    async function importCalendarDays(rows: readonly CalendarDayInput[]): Promise<void> {
+      await db.transaction(async (tx) => {
+        await requireMembership(tx, userId, organizationId, "key share");
+        if (rows.length === 0) return;
+
+        const dates = new Set<string>();
+        const values = rows.map((row) => {
+          const parsed = calendarDayInput.parse(row);
+          const date = parsePlainDate(parsed.date).toString();
+          if (dates.has(date)) throw new RangeError("Duplicate calendar date");
+          dates.add(date);
+          return { ...parsed, date, organizationId };
+        });
+        // Consistent row locking order for overlapping imports.
+        values.sort((first, second) => first.date.localeCompare(second.date));
+        await tx.insert(businessCalendarDays).values(values).onConflictDoUpdate({
+          target: [businessCalendarDays.organizationId, businessCalendarDays.date],
+          set: {
+            isBusinessDay: sql`excluded.is_business_day`,
+            source: sql`excluded.source`,
+            verifiedAt: sql`excluded.verified_at`,
+          },
+        });
+      });
+    }
+
+    async function listCalendarDays(): Promise<CalendarDayInput[]> {
+      return db.transaction(async (tx) => {
+        await requireMembership(tx, userId, organizationId, "key share");
+        return selectCalendarDays(tx);
+      });
+    }
+
+    async function loadBusinessCalendar(): Promise<BusinessCalendar> {
+      return db.transaction(async (tx) => {
+        await requireMembership(tx, userId, organizationId, "key share");
+        const [organization] = await tx.select({ timezone: organizations.timezone })
+          .from(organizations).where(organizationFilter);
+        return new BusinessCalendar(organization.timezone, await selectCalendarDays(tx));
+      });
+    }
+
+    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar };
   }
 
   return { requireOrganizationScope, writeAuditEvent, forOrganization };
