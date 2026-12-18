@@ -1,7 +1,7 @@
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getEnv } from "../lib/env";
 import type { AppEnv } from "../lib/env";
-import { createDb } from "./client";
+import { createPrivilegedDb } from "./privileged";
 import * as schema from "./schema";
 import { organizationMembers, organizations, users } from "./schema";
 
@@ -29,7 +29,7 @@ export async function seedPilot<DriverResult extends PgQueryResultHKT>(
 
 if (import.meta.main) {
   const env = getEnv();
-  const db = createDb(env.DATABASE_URL);
+  const db = createPrivilegedDb(env.DATABASE_URL);
   try {
     await seedPilot(db, env);
   } finally {

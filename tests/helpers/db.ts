@@ -9,11 +9,15 @@ const migrationsFolder = fileURLToPath(new URL("../../db/migrations", import.met
 
 export async function createTestDb() {
   const client = new PGlite();
-  const db = drizzle({ client, schema });
+  const privilegedDb = drizzle({ client, schema });
 
   try {
-    await migrate(db, { migrationsFolder });
-    return Object.assign(db, createTenantBoundary(db));
+    await migrate(privilegedDb, { migrationsFolder });
+    return {
+      db: createTenantBoundary(privilegedDb),
+      privilegedDb,
+      close: () => client.close(),
+    };
   } catch (error) {
     await client.close();
     throw error;
