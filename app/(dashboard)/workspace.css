@@ -76,6 +76,7 @@
 .form-body { display: grid; gap: 12px; min-width: 0; margin: 0; border: 0; padding: 0; }
 .workspace .form-error { margin: 8px 0; padding: 8px 10px; color: var(--critical); background: var(--light-critical); border-radius: 6px; }
 .stack-form { padding-top: 12px; }
+.milestone-editor .form-body { grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .add-form { max-width: 780px; padding: clamp(16px, 2.5vw, 24px); }
 .section-intro { margin-top: 10px; }
 .section-intro p { color: var(--muted); }

@@ -179,12 +179,16 @@ export async function acknowledgeChange(lotId: string, changeId: string): Promis
   return {};
 }
 
-export async function saveLotMilestones(lotId: string, _previous: State, form: FormData): Promise<State> {
+export async function saveLotMilestone(
+  lotId: string, field: (typeof lotMilestones)[number]["manual"], _previous: State, form: FormData,
+): Promise<State> {
   const { scope, organization } = await dashboardAccess();
   try {
-    const dates = Object.fromEntries(lotMilestones.filter(({ manual }) => form.has(manual))
-      .map(({ manual }) => [manual, localInstant(value(form, manual), organization.timezone)]));
-    await scope.updateLotMilestones(lotId, dates);
+    const date = form.get("date");
+    if (!lotMilestones.some(({ manual }) => manual === field) || typeof date !== "string") {
+      throw new TenderWorkflowError("invalid_input");
+    }
+    await scope.updateLotMilestones(lotId, { [field]: localInstant(date.trim(), organization.timezone) });
   } catch (error) {
     return describe(error);
   }

@@ -1,10 +1,16 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { signInSpecialist } from "./dashboard-session";
 
 test.beforeEach(async ({ context, baseURL }) => {
   await signInSpecialist(context, baseURL!);
 });
+
+async function saveManualDate(page: Page, fieldLabel: string, value: string) {
+  const input = page.getByLabel(fieldLabel, { exact: true });
+  await input.fill(value);
+  await page.locator("form").filter({ has: input }).getByRole("button", { name: /^Сохранить/ }).click();
+}
 
 test("records a signed contract for one manual lot and leaves its sibling untouched", async ({ page }) => {
   const reference = randomUUID();
@@ -67,12 +73,12 @@ test("records a signed contract for one manual lot and leaves its sibling untouc
   const signingTask = page.getByRole("listitem").filter({ has: page.getByText("Подписать контракт", { exact: true }) });
   await expect(signingTask).toContainText("Ожидает даты");
   await page.getByText("Изменить ручные сроки", { exact: true }).click();
-  await page.getByLabel("Ручной срок подписания контракта").fill("2035-02-16T13:30");
-  await page.getByRole("button", { name: "Сохранить ручные сроки" }).click();
+  await saveManualDate(page, "Ручной срок подписания контракта", "2035-02-16T13:30");
   await expect(signingTask.locator("time")).toHaveAttribute("datetime", "2035-02-16T10:30:00.000Z");
   await page.getByRole("navigation").getByRole("link", { name: "Календарь" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("link", { name: "Подписание контракта", exact: true })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: primaryLot })
+    .getByRole("link", { name: "Подписание контракта", exact: true })).toBeVisible();
   await page.goBack();
   await page.getByRole("button", { name: "Зафиксировать подписание", exact: true }).click();
   await expect(page.getByLabel("Статус лота")).toContainText("Контракт подписан");
@@ -82,6 +88,37 @@ test("records a signed contract for one manual lot and leaves its sibling untouc
   await expect(page.getByRole("button", { name: "Начать оценку" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Техническое предложение" })).toHaveCount(0);
   await expect(page.getByText("Проверить доступ к шахтам")).toHaveCount(0);
+});
+
+test("preserves independent deadline edits made from stale tabs and allows clearing one", async ({ page, context }) => {
+  const lotName = "Координация монтажа " + randomUUID().slice(0, 8);
+  await page.goto("/tenders?add=1");
+  await page.getByLabel("Предмет закупки").fill("Инженерные работы");
+  await page.getByLabel("Название лота").fill(lotName);
+  await page.getByRole("button", { name: "Сохранить закупку" }).click();
+  const lotPath = await page.getByRole("link", { name: lotName, exact: true }).getAttribute("href");
+  expect(lotPath).toMatch(/^\/tenders\//);
+  await page.goto(lotPath!);
+  const secondTab = await context.newPage();
+  await secondTab.goto(lotPath!);
+  for (const tab of [page, secondTab]) {
+    await tab.getByText("Изменить ручные сроки", { exact: true }).click();
+    await expect(tab.getByLabel("Ручной срок обеспечения контракта", { exact: true })).toHaveValue("");
+  }
+
+  const security = 'time[datetime="2035-02-14T09:00:00.000Z"]';
+  const signing = 'time[datetime="2035-02-16T10:30:00.000Z"]';
+  await saveManualDate(page, "Ручной срок обеспечения контракта", "2035-02-14T12:00");
+  await expect(page.locator(security)).toBeVisible();
+  await saveManualDate(secondTab, "Ручной срок подписания контракта", "2035-02-16T13:30");
+  await expect(secondTab.locator(signing)).toBeVisible();
+  await expect(secondTab.locator(security)).toBeVisible();
+
+  await secondTab.reload();
+  await secondTab.getByText("Изменить ручные сроки", { exact: true }).click();
+  await saveManualDate(secondTab, "Ручной срок обеспечения контракта", "");
+  await expect(secondTab.locator(security)).toHaveCount(0);
+  await expect(secondTab.locator(signing)).toBeVisible();
 });
 
 test("agrees on incomplete readiness in the list and detail after a source extension", async ({ page }) => {
