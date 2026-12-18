@@ -50,12 +50,29 @@ export async function seedDashboardTestDb(client: PGlite) {
     issuedOn: inDays(-2).toISOString().slice(0, 10), expiresOn: inDays(5).toISOString().slice(0, 10),
   });
   const fixtures = createFixtureSource([auction]);
-  const baseline = await fixtures.fetchChanges(auction.notice.sourceId, new Date(0));
+  const original = await fixtures.fetchChanges(auction.notice.sourceId, new Date(0));
+  const baseline = { ...original, notice: {
+    ...original.notice,
+    lots: original.notice.lots.map((item) => ({ ...item, submissionAt: inDays(2).toISOString() })),
+  } };
   const eis = await scope.createNotice({
     title: baseline.notice.title, source: "eis", law: baseline.notice.law,
     procedure: baseline.notice.procedure, sourceReference: baseline.notice.registryNumber,
   });
   await scope.applySourceChanges({ noticeId: eis.id, snapshot: baseline, detectedAt: inDays(-2) });
+  const [eisLot] = (await scope.getDashboardData()).lots
+    .filter(({ notice }) => notice.id === eis.id).map(({ lot }) => lot);
+  for (const to of ["assessment", "awaiting_decision", "participating"] as const) {
+    await scope.transitionLot(eisLot.id, { to, occurredAt: new Date(now) });
+  }
+  const plan = await scope.generateParticipationPlan(eisLot.id, (await scope.listProcedureTemplates())
+    .find(({ procedure }) => procedure === baseline.notice.procedure)!.id, new Date(now));
+  for (const entry of plan.documents.filter((item) => item.stage === "submission" && item.dossierType !== "tax_clearance")) {
+    await scope.updateLotDocument(eisLot.id, entry.id, { status: "not_applicable", comment: "Тестовое исключение" });
+  }
+  await scope.confirmLotChecklist(eisLot.id);
+  await scope.transitionLot(eisLot.id, { to: "preparation", occurredAt: new Date(now) });
+  await scope.transitionLot(eisLot.id, { to: "ready", occurredAt: new Date(now) });
   await scope.applySourceChanges({
     noticeId: eis.id,
     snapshot: { ...baseline, id: "dashboard-new-revision", notice: {

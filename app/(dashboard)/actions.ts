@@ -5,7 +5,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { dashboardAccess } from "@/lib/dashboard-access";
-import { lotBidSecurityStatuses, lotStatuses, tenderLaws, tenderPlatforms, tenderProcedures } from "@/domain/tenders/types";
+import {
+  assessmentExecutorRoles, lotBidSecurityStatuses, lotStatuses, securityMethods,
+  technicalFeasibilities, tenderLaws, tenderPlatforms, tenderProcedures,
+} from "@/domain/tenders/types";
+import { lotMilestones } from "@/components/tenders/labels";
 import { documentStatuses, executorRoles, taskStatuses } from "@/domain/documents/templates";
 import { TenderWorkflowError } from "@/domain/tenders/workflow";
 
@@ -29,6 +33,11 @@ function localInstant(value: string, zone: string) {
   if (!value) return null;
   return new Date(Temporal.PlainDateTime.from(datetimeSchema.parse(value))
     .toZonedDateTime(zone, { disambiguation: "reject" }).epochMilliseconds);
+}
+function scaledDecimal(text: string) {
+  if (!text) return null;
+  const value = z.string().regex(/^-?\d{1,13}(?:[.,]\d{1,2})?$/).parse(text);
+  return Math.round(Number(value.replace(",", ".")) * 100);
 }
 function describe(error: unknown): State {
   if (error instanceof TenderWorkflowError) return { error: messages[error.code] };
@@ -163,6 +172,40 @@ export async function acknowledgeChange(lotId: string, changeId: string): Promis
   const { scope } = await dashboardAccess();
   try {
     await scope.reviewSourceChange(z.uuid().parse(changeId));
+  } catch (error) {
+    return describe(error);
+  }
+  refresh(lotId);
+  return {};
+}
+
+export async function saveLotMilestones(lotId: string, _previous: State, form: FormData): Promise<State> {
+  const { scope, organization } = await dashboardAccess();
+  try {
+    const dates = Object.fromEntries(lotMilestones.filter(({ manual }) => form.has(manual))
+      .map(({ manual }) => [manual, localInstant(value(form, manual), organization.timezone)]));
+    await scope.updateLotMilestones(lotId, dates);
+  } catch (error) {
+    return describe(error);
+  }
+  refresh(lotId);
+  return {};
+}
+
+export async function saveLotAssessment(lotId: string, _previous: State, form: FormData): Promise<State> {
+  const { scope } = await dashboardAccess();
+  try {
+    await scope.saveLotAssessment(lotId, {
+      technicalFeasibility: z.enum(technicalFeasibilities).nullable().parse(optional(form, "feasibility")),
+      executorRole: z.enum(assessmentExecutorRoles).parse(value(form, "executorRole")),
+      documentationReviewed: form.get("documentationReviewed") === "on",
+      initialPriceMinor: scaledDecimal(value(form, "initialPrice")),
+      estimatedCostMinor: scaledDecimal(value(form, "estimatedCost")),
+      estimatedMarginBps: scaledDecimal(value(form, "estimatedMargin")),
+      bidSecurityAmountMinor: scaledDecimal(value(form, "securityAmount")),
+      bidSecurityMethod: z.enum(securityMethods).nullable().parse(optional(form, "securityMethod")),
+      keyRisks: optional(form, "keyRisks"),
+    });
   } catch (error) {
     return describe(error);
   }

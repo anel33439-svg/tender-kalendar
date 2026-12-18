@@ -117,3 +117,16 @@ export function checklistDocumentReadiness(
     entry.type === required.dossierType && (!required.dossierDocumentId || entry.id === required.dossierDocumentId));
   return dossierReadiness(entries, submissionAt, timezone, required.maxAgeDays);
 }
+
+export function evaluatePackageReadiness(
+  checklist: LotRequiredDocument[], dossier: DossierDocument[], submissionAt: Date | null,
+  timezone: string, checklistConfirmedAt: Date | null,
+) {
+  const documents = checklist.map((entry) => ({
+    ...entry, readiness: checklistDocumentReadiness(entry, dossier, submissionAt, timezone),
+  }));
+  const ready = Boolean(checklistConfirmedAt) && Boolean(submissionAt) && documents
+    .filter((entry) => entry.required && entry.stage === "submission")
+    .every((entry) => entry.readiness === "ready" || entry.readiness === "not_applicable");
+  return { ready, checklistConfirmedAt, documents };
+}

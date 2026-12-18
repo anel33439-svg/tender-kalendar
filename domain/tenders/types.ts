@@ -1,4 +1,4 @@
-import type { tenderLots, tenderNotices } from "../../db/schema/tenders";
+import type { lotAssessments, tenderLots, tenderNotices } from "../../db/schema/tenders";
 
 export const tenderLaws = ["44_fz", "223_fz"] as const;
 export const tenderProcedures = [
@@ -18,11 +18,17 @@ export const lotBidSecurityStatuses = [
   "not_started", "not_required", "bank_guarantee_in_progress", "guarantee_issued", "deposit_transferred",
 ] as const;
 export const maxReasonLength = 1000;
+export const technicalFeasibilities = ["feasible", "conditional", "not_feasible"] as const;
+export const assessmentExecutorRoles = ["engineer", "specialist"] as const;
+export const securityMethods = ["deposit", "guarantee", "not_required"] as const;
+export const maxAssessmentAmountMinor = 100_000_000_000_000;
+export const minMarginBasisPoints = -100_000;
 
 export type LotStatus = (typeof lotStatuses)[number];
 export type DecisionKind = (typeof decisionKinds)[number];
 export type TenderNotice = typeof tenderNotices.$inferSelect;
 export type TenderLot = typeof tenderLots.$inferSelect;
+export type TenderAssessment = typeof lotAssessments.$inferSelect;
 export type CreateNoticeInput = Omit<typeof tenderNotices.$inferInsert, "id" | "organizationId">;
 export type CreateLotInput = Omit<typeof tenderLots.$inferInsert,
   "id" | "organizationId" | "status" | "sourceLotId" | "sourceListed" | keyof LotReadinessInput

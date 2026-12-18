@@ -118,6 +118,7 @@
 .change-values div { background: var(--canvas); padding: 8px; border-radius: 6px; }
 .change-values dt { font-weight: 600; }
 .change-values dd { margin: 2px 0 0; }
+.assessment-summary { margin: 0 16px 16px; }
 .lot-siblings { display: grid; gap: 5px; margin-top: 8px; }
 .calendar-desktop { --fc-button-bg-color: #fff; --fc-button-border-color: #a6b0bf; --fc-button-text-color: #182230; --fc-button-hover-bg-color: #eff8ff; --fc-button-hover-border-color: #175cd3; --fc-button-active-bg-color: #eff8ff; --fc-button-active-border-color: #175cd3; --fc-today-bg-color: #eff8ff; --fc-border-color: #d7dee8; padding: 16px; }
 .calendar-desktop .fc .fc-toolbar { gap: 8px; flex-wrap: wrap; }

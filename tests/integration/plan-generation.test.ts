@@ -42,6 +42,50 @@ describe("lot preparation plans", () => {
     return scope().transitionLot(lot.id, { to: "awaiting_decision", occurredAt: now });
   }
 
+  it("adds contract milestones after award without changing official dates, unrelated schedules, or manual task overrides", async () => {
+    const notice = await scope().createNotice({
+      title: "Control wiring", source: "eis", sourceReference: "award-milestones", law: "44_fz",
+      procedure: "electronic_request_for_quotations",
+    });
+    const lot = await scope().createLot({
+      title: "Awarded lot", noticeId: notice.id, sourceSubmissionAt: deadline,
+      sourceContractSecurityAt: new Date("2026-09-08T11:00:00Z"),
+    });
+    for (const to of ["assessment", "awaiting_decision", "participating"] as const) {
+      await scope().transitionLot(lot.id, { to, occurredAt: now });
+    }
+    const plan = await scope().generateParticipationPlan(lot.id, (await template()).id, now);
+    await scope().transitionLot(lot.id, { to: "preparation", occurredAt: now });
+    await scope().submitLot(lot.id, { occurredAt: now, overrideReason: "Test fixture" });
+    await scope().transitionLot(lot.id, { to: "procedure", occurredAt: now });
+    await scope().transitionLot(lot.id, { to: "won", occurredAt: now });
+    const signing = plan.tasks.find((task) => task.key === "contract_signing")!;
+    const manualDeadlineAt = new Date("2026-09-03T09:00:00Z");
+    await scope().updatePlanTask(lot.id, signing.id, {
+      manualDeadlineAt, status: "in_progress", comment: "Awaiting director review", executorRole: "director",
+    });
+    expect(signing.scheduleState).toBe("awaiting_date");
+    const manualContractSigningAt = new Date("2026-09-06T09:00:00Z");
+    await expect(testDb.db.forOrganization(user, otherOrg).updateLotMilestones(lot.id, {
+      manualContractSigningAt,
+    }, now)).rejects.toMatchObject({ code: "not_found" });
+    await scope().updateLotMilestones(lot.id, { manualContractSigningAt }, now);
+    const { tasks } = (await scope().getParticipationPlan(lot.id))!;
+    expect(await scope().getLot(lot.id)).toMatchObject({
+      manualContractSigningAt, sourceContractSigningAt: null, sourceSubmissionAt: deadline,
+      sourceContractSecurityAt: new Date("2026-09-08T11:00:00Z"),
+    });
+    expect(tasks.find(({ key }) => key === "contract_signing")).toMatchObject({
+      manualDeadlineAt, internalDeadlineAt: manualContractSigningAt, officialDeadlineAt: null,
+      scheduleState: "unconfigured", status: "in_progress", comment: "Awaiting director review", executorRole: "director",
+    });
+    expect(tasks.find(({ key }) => key === "contract_security")).toMatchObject({
+      internalDeadlineAt: manualContractSigningAt, officialDeadlineAt: new Date("2026-09-08T11:00:00Z"),
+    });
+    expect(tasks.find(({ key }) => key === "technical_proposal"))
+      .toEqual(plan.tasks.find(({ key }) => key === "technical_proposal"));
+  });
+
   it("reports a critically late tax request and closes only preliminary work on decline", async () => {
     const { id } = await decisionLot();
     const result = await scope().generateFeasibilityCheck(id, now);

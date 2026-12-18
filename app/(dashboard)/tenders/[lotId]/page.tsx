@@ -8,7 +8,10 @@ import { ActionForm } from "@/components/tenders/action-form";
 import { LotWorkflow } from "@/components/tenders/lot-workflow";
 import { LotTasks } from "@/components/tenders/lot-tasks";
 import { LotDocuments } from "@/components/tenders/lot-documents";
-import { lawLabels, lotStatusLabels, platformLabels, procedureLabels, safeLink, securityLabels, timeLabel } from "@/components/tenders/labels";
+import { LotAssessment } from "@/components/tenders/lot-assessment";
+import { LotMilestones } from "@/components/tenders/lot-milestones";
+import { dossierReadiness, submissionDeadline } from "@/domain/tenders/plan";
+import { lawLabels, lotMilestones, lotStatusLabels, platformLabels, procedureLabels, safeLink, securityLabels, timeLabel } from "@/components/tenders/labels";
 import { acknowledgeChange, changeLot } from "../../actions";
 
 export default async function LotPage({ params }: { params: Promise<{ lotId: string }> }) {
@@ -23,18 +26,31 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
   const changes = notice.source === "eis" ? (await scope.listSourceChanges(notice.id))
     .filter(({ lotId: linkedLotId }) => !linkedLotId || linkedLotId === lotId) : [];
   const packageState = lot.planStatus === "generated" ? await scope.getLotPackageReadiness(lotId) : null;
-  const dossier = packageState ? await scope.listDossierDocuments() : [];
   const zone = organization.timezone;
   const showAssessment = lot.sourceListed && ["found", "assessment", "awaiting_decision"].includes(lot.status);
+  const assessment = await scope.getLotAssessment(lotId);
+  const showSummary = showAssessment || Boolean(assessment);
+  const dossier = packageState || showSummary ? await scope.listDossierDocuments() : [];
+  let summaryDossier = null;
+  let officialSecurity = null;
+  if (showSummary) {
+    const template = (await scope.listProcedureTemplates()).find(({ procedure }) => procedure === notice.procedure);
+    if (template) {
+      const required = template.documents.filter((doc) => doc.kind === "dossier" && doc.stage === "submission" && doc.required);
+      summaryDossier = {
+        required: required.length,
+        valid: required.filter((doc) => dossierReadiness(dossier.filter(({ type }) => type === doc.key),
+          submissionDeadline(lot), zone, doc.maxAgeDays) === "ready").length,
+      };
+    }
+    if (notice.source === "eis" && lot.sourceLotId) {
+      const { snapshot } = await scope.getSourceState(notice.id);
+      officialSecurity = snapshot?.payload.notice.lots.find(({ sourceLotId }) =>
+        sourceLotId === lot.sourceLotId)?.bidSecurity?.amountMinor ?? null;
+    }
+  }
   const showSecurity = lot.sourceListed && ["participating", "preparation", "ready"].includes(lot.status);
   const website = safeLink(notice.platformUrl);
-  const milestones = [
-    ["Окончание подачи", lot.sourceSubmissionAt, lot.manualSubmissionAt],
-    ["Дата процедуры", lot.sourceProcedureAt, lot.manualProcedureAt],
-    ["Обеспечение заявки", lot.sourceBidSecurityAt, lot.manualBidSecurityAt],
-    ["Обеспечение контракта", lot.sourceContractSecurityAt, lot.manualContractSecurityAt],
-    ["Срок подписания", lot.sourceContractSigningAt, lot.manualContractSigningAt],
-  ] as const;
   return (
     <>
       <Link className="back-link" href="/tenders">Все тендеры</Link>
@@ -47,6 +63,9 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
       <div className="detail-grid">
         <div className="detail-main">
           <LotWorkflow lot={lot} ready={packageState?.ready ?? false} zone={zone} />
+          {showSummary && <LotAssessment lot={lot} notice={notice} assessment={assessment} zone={zone}
+            editable={showAssessment && lot.status !== "found"} officialSecurity={officialSecurity}
+            dossier={summaryDossier} now={new Date()} />}
           {showAssessment && (
             <section className="panel lot-section">
               <div className="section-head">
@@ -107,15 +126,20 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
             {notice.customerName && <p className="subtle">{notice.customerName}</p>}
             {notice.sourceReference && <p className="subtle">Номер закупки: {notice.sourceReference}</p>}
             <dl className="context-dates">
-              {milestones.map(([label, source, manual]) => (
+              {lotMilestones.map(({ label, official, manual: manualField }) => {
+                const source = lot[official];
+                const manual = lot[manualField];
+                return (
                 !source && !manual && label !== "Окончание подачи" ? null : <div key={label}>
                   <dt>{label}</dt>
                   {source && <dd><span className="subtle">Официальный</span><time dateTime={source.toISOString()}>{timeLabel(source, zone)}</time></dd>}
                   {manual && <dd><span className="subtle">Введён вручную</span><time dateTime={manual.toISOString()}>{timeLabel(manual, zone)}</time></dd>}
                   {!source && !manual && <dd>Срок не указан</dd>}
                 </div>
-              ))}
+                );
+              })}
             </dl>
+            {activeLot(lot) && <LotMilestones lot={lot} zone={zone} />}
             {website && <a href={website} rel="noreferrer">{notice.platform ? platformLabels[notice.platform] : "Открыть площадку"}</a>}
           </section>
           <section className="panel context-panel">

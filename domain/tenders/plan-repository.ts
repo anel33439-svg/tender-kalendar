@@ -15,7 +15,7 @@ import {
   procedureTemplateInput, taskStatuses,
 } from "../documents/templates";
 import type { ProcedureTemplateInput, TaskRule } from "../documents/templates";
-import { checklistDocumentReadiness, dossierReadiness, scheduleTasks, submissionDeadline } from "./plan";
+import { dossierReadiness, evaluatePackageReadiness, scheduleTasks, submissionDeadline } from "./plan";
 import type { DossierDocument, FeasibilityResult, ParticipationPlan } from "./plan";
 import { tenderProcedures } from "./types";
 import type { TenderLot } from "./types";
@@ -292,14 +292,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
     const checklist = await tx.select().from(lotRequiredDocuments).where(documentsFilter(lot.id));
     const dossier = await tx.select().from(dossierDocuments).where(dossierFilter).for("share");
     const zone = await timezone(tx);
-    const submissionAt = submissionDeadline(lot);
-    const documents = checklist.map((entry) => ({
-      ...entry, readiness: checklistDocumentReadiness(entry, dossier, submissionAt, zone),
-    }));
-    const ready = Boolean(plan?.checklistConfirmedAt) && Boolean(submissionAt) && documents
-      .filter((entry) => entry.required && entry.stage === "submission")
-      .every((entry) => entry.readiness === "ready" || entry.readiness === "not_applicable");
-    return { ready, checklistConfirmedAt: plan?.checklistConfirmedAt ?? null, documents };
+    return evaluatePackageReadiness(checklist, dossier, submissionDeadline(lot), zone, plan?.checklistConfirmedAt ?? null);
   }
 
   function getLotPackageReadiness(lotId: string) {

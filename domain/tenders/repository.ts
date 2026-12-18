@@ -5,17 +5,20 @@ import type * as schema from "../../db/schema";
 import { auditLog } from "../../db/schema/audit";
 import { lotReadinessOverrides } from "../../db/schema/documents";
 import { lotParticipationPlans } from "../../db/schema/tasks";
-import { tenderLots, tenderNotices } from "../../db/schema/tenders";
+import { lotAssessments, tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { SpecialistSession } from "../../lib/auth-config";
 import { createSourceOperations } from "../sources/apply-change";
+import { rescheduleTasks } from "../sources/reschedule";
 import { createDashboardRepository } from "./dashboard-repository";
+import { submissionDeadline } from "./plan";
 import { createPlanRepository } from "./plan-repository";
 import {
   lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses,
-  tenderLaws, tenderPlatforms, tenderProcedures, tenderSources,
+  assessmentExecutorRoles, maxAssessmentAmountMinor, maxReasonLength, minMarginBasisPoints,
+  securityMethods, technicalFeasibilities, tenderLaws, tenderPlatforms, tenderProcedures, tenderSources,
 } from "./types";
 import type { CreateLotInput, CreateNoticeInput, LotReadinessInput, LotTransition, TenderLot, TenderNotice } from "./types";
-import { resolveLotTransition, TenderWorkflowError } from "./workflow";
+import { canTransitionLot, resolveLotTransition, TenderWorkflowError } from "./workflow";
 import { recordLotTransition } from "./workflow-store";
 
 const id = z.uuid();
@@ -44,22 +47,40 @@ const sourceDateFields = {
   sourceContractSigningAt: z.date().nullish(),
 };
 const sourceDateKeys = Object.keys(sourceDateFields) as (keyof typeof sourceDateFields)[];
-const createLotInput = z.object({
-  noticeId: id,
-  title: boundedText(500),
-  lotNumber: boundedText(128).nullish(),
-  ...sourceDateFields,
+const manualDateFields = {
   manualSubmissionAt: z.date().nullish(),
   manualProcedureAt: z.date().nullish(),
   manualBidSecurityAt: z.date().nullish(),
   manualContractSecurityAt: z.date().nullish(),
   manualContractSigningAt: z.date().nullish(),
+};
+const manualDateKeys = Object.keys(manualDateFields) as (keyof typeof manualDateFields)[];
+const lotMilestoneInput = z.strictObject(manualDateFields)
+  .refine((input) => manualDateKeys.some((key) => input[key] !== undefined));
+const createLotInput = z.object({
+  noticeId: id,
+  title: boundedText(500),
+  lotNumber: boundedText(128).nullish(),
+  ...sourceDateFields,
+  ...manualDateFields,
 });
 const lotReadinessInput = z.object({
   planStatus: z.enum(lotPlanStatuses).optional(),
   documentReadiness: z.enum(lotDocumentStatuses).optional(),
   bidSecurityStatus: z.enum(lotBidSecurityStatuses).optional(),
 }).refine((input) => Object.values(input).some((value) => value !== undefined));
+const assessmentAmount = z.int().min(0).max(maxAssessmentAmountMinor).nullable();
+const lotAssessmentInput = z.strictObject({
+  technicalFeasibility: z.enum(technicalFeasibilities).nullable(),
+  executorRole: z.enum(assessmentExecutorRoles),
+  documentationReviewed: z.boolean(),
+  initialPriceMinor: assessmentAmount,
+  estimatedCostMinor: assessmentAmount,
+  estimatedMarginBps: z.int().min(minMarginBasisPoints).max(10_000).nullable(),
+  bidSecurityAmountMinor: assessmentAmount,
+  bidSecurityMethod: z.enum(securityMethods).nullable(),
+  keyRisks: boundedText(maxReasonLength).nullable(),
+});
 
 function parseInput<Shape extends z.ZodType>(shape: Shape, input: unknown): z.output<Shape> {
   const parsed = shape.safeParse(input);
@@ -149,6 +170,54 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
     });
   }
 
+  function updateLotMilestones(lotId: string, input: z.input<typeof lotMilestoneInput>, now = new Date()) {
+    const dates = parseInput(lotMilestoneInput, input);
+    const changedAt = parseInput(z.date(), now);
+    return withMembership(async (tx) => {
+      const filter = lotFilter(lotId);
+      const [lot] = await tx.select().from(tenderLots).where(filter).for("update");
+      if (!lot) throw new TenderWorkflowError("not_found");
+      if (!lot.sourceListed || !canTransitionLot(lot.status, "cancelled")) {
+        throw new TenderWorkflowError("invalid_transition");
+      }
+      if (!manualDateKeys.some((key) => dates[key] !== undefined && dates[key]?.getTime() !== lot[key]?.getTime())) return lot;
+      const [updated] = await tx.update(tenderLots).set(dates).where(filter).returning();
+      const [notice] = await tx.select({ procedure: tenderNotices.procedure })
+        .from(tenderNotices).where(noticeFilter(lot.noticeId));
+      await rescheduleTasks(tx, updated, changedAt, {
+        procedure: notice.procedure,
+        submissionChanged: submissionDeadline(lot)?.getTime() !== submissionDeadline(updated)?.getTime(),
+      });
+      await writeLotAudit(tx, lotId);
+      return updated;
+    });
+  }
+
+  function getLotAssessment(lotId: string) {
+    return withMembership(async (tx) => {
+      const [assessment] = await tx.select().from(lotAssessments).where(and(
+        eq(lotAssessments.organizationId, organizationId), eq(lotAssessments.lotId, parseInput(id, lotId)),
+      ));
+      return assessment ?? null;
+    });
+  }
+
+  function saveLotAssessment(lotId: string, input: z.input<typeof lotAssessmentInput>) {
+    const data = parseInput(lotAssessmentInput, input);
+    return withMembership(async (tx) => {
+      const [lot] = await tx.select().from(tenderLots).where(lotFilter(lotId)).for("update");
+      if (!lot) throw new TenderWorkflowError("not_found");
+      if (!lot.sourceListed || !["assessment", "awaiting_decision"].includes(lot.status)) {
+        throw new TenderWorkflowError("invalid_transition");
+      }
+      const [saved] = await tx.insert(lotAssessments).values({ ...data, organizationId, lotId }).onConflictDoUpdate({
+        target: [lotAssessments.organizationId, lotAssessments.lotId], set: data,
+      }).returning();
+      await writeLotAudit(tx, lotId);
+      return saved;
+    });
+  }
+
   function runTransition(lotId: string, transition: LotTransition, overrideReason?: string): Promise<TenderLot> {
     return withMembership(async (tx) => {
       const filter = lotFilter(lotId);
@@ -209,6 +278,6 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
     });
   }
 
-  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, submitLot,
-    ...plans.operations, ...sources, ...dashboard, createManualTender };
+  return { createNotice, createLot, getNotice, getLot, transitionLot, updateLotReadiness, updateLotMilestones, submitLot,
+    ...plans.operations, ...sources, ...dashboard, createManualTender, getLotAssessment, saveLotAssessment };
 }

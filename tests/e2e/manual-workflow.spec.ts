@@ -26,9 +26,22 @@ test("records a signed contract for one manual lot and leaves its sibling untouc
 
   await page.getByRole("link", { name: primaryLot, exact: true }).click();
   await expect(page.getByRole("heading", { name: primaryLot })).toBeVisible();
-  for (const action of ["Начать оценку", "Передать директору"]) {
-    await page.getByRole("button", { name: action, exact: true }).click();
-  }
+  await page.getByRole("button", { name: "Начать оценку", exact: true }).click();
+  await page.getByLabel("Техническая выполнимость").selectOption("conditional");
+  await page.getByLabel("Начальная цена, ₽").fill("1500000");
+  await page.getByLabel("Предварительная себестоимость, ₽").fill("1200000");
+  await page.getByLabel("Предполагаемая маржа, %").fill("20");
+  await page.getByLabel("Критические требования и риски").fill("Проверить доступ к шахтам");
+  await page.getByRole("button", { name: "Сохранить оценку" }).click();
+  const summary = page.getByRole("region", { name: "Сводка для директора" });
+  await expect(summary).toContainText("Проверить доступ к шахтам");
+  await page.getByRole("button", { name: "Передать директору", exact: true }).click();
+  await expect(page.getByLabel("Статус лота")).toContainText("Ожидает решения");
+  await page.reload();
+  await expect(summary).toContainText("Проверить доступ к шахтам");
+  await expect(summary).toContainText(/20\s*%/);
+  await expect(summary).toContainText("Выполнимо при условиях");
+  await expect(summary).toContainText("Учебная организация");
   await page.getByLabel("Когда директор принял решение").fill("2026-12-18T09:00");
   await page.getByRole("button", { name: "Зафиксировать участие", exact: true }).click();
   await page.getByRole("button", { name: "Создать план", exact: true }).click();
@@ -48,15 +61,37 @@ test("records a signed contract for one manual lot and leaves its sibling untouc
   await expect(page.getByLabel("Причина подачи с неполным пакетом")).toBeVisible();
   await page.getByLabel("Причина подачи с неполным пакетом").fill("Решение директора зафиксировано вне сервиса");
   await page.getByRole("button", { name: "Зафиксировать подачу" }).click();
-  for (const action of ["Начать процедуру", "Зафиксировать победу", "Зафиксировать подписание"]) {
+  for (const action of ["Начать процедуру", "Зафиксировать победу"]) {
     await page.getByRole("button", { name: action, exact: true }).click();
   }
+  const signingTask = page.getByRole("listitem").filter({ has: page.getByText("Подписать контракт", { exact: true }) });
+  await expect(signingTask).toContainText("Ожидает даты");
+  await page.getByText("Изменить ручные сроки", { exact: true }).click();
+  await page.getByLabel("Ручной срок подписания контракта").fill("2035-02-16T13:30");
+  await page.getByRole("button", { name: "Сохранить ручные сроки" }).click();
+  await expect(signingTask.locator("time")).toHaveAttribute("datetime", "2035-02-16T10:30:00.000Z");
+  await page.getByRole("navigation").getByRole("link", { name: "Календарь" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("link", { name: "Подписание контракта", exact: true })).toBeVisible();
+  await page.goBack();
+  await page.getByRole("button", { name: "Зафиксировать подписание", exact: true }).click();
   await expect(page.getByLabel("Статус лота")).toContainText("Контракт подписан");
   await page.getByRole("navigation").getByRole("link", { name: "Тендеры" }).click();
   await page.getByRole("link", { name: siblingLot, exact: true }).click();
   await expect(page.getByLabel("Статус лота")).toContainText("Найден");
   await expect(page.getByRole("button", { name: "Начать оценку" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Техническое предложение" })).toHaveCount(0);
+  await expect(page.getByText("Проверить доступ к шахтам")).toHaveCount(0);
+});
+
+test("agrees on incomplete readiness in the list and detail after a source extension", async ({ page }) => {
+  await page.goto("/tenders");
+  const row = page.getByRole("article").filter({ has: page.getByRole("link", { name: "Ventilation system", exact: true }) });
+  await expect(row).toContainText("Пакет неполный");
+  await row.getByRole("link", { name: "Ventilation system", exact: true }).click();
+  const docs = page.getByRole("region", { name: "Документы" });
+  await expect(docs).toContainText("Истечёт до подачи");
+  await expect(page.getByText("Подать с объяснением", { exact: true })).toBeVisible();
 });
 
 test("keeps both lots available for correction when their numbers conflict", async ({ page }) => {

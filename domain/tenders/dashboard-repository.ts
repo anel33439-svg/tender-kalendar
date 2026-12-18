@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { lotRequiredDocuments, dossierDocuments } from "../../db/schema/documents";
 import { sourceChanges } from "../../db/schema/sources";
-import { lotTasks } from "../../db/schema/tasks";
+import { lotParticipationPlans, lotTasks } from "../../db/schema/tasks";
 import { lotDecisions, lotStatusHistory, tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { PlanConnection } from "./plan-repository";
 import { TenderWorkflowError } from "./workflow";
@@ -21,9 +21,12 @@ export function createDashboardRepository<Driver extends PgQueryResultHKT>(
       const tasks = await tx.select().from(lotTasks).where(eq(lotTasks.organizationId, organizationId));
       const checklist = await tx.select().from(lotRequiredDocuments).where(eq(lotRequiredDocuments.organizationId, organizationId));
       const dossier = await tx.select().from(dossierDocuments).where(eq(dossierDocuments.organizationId, organizationId));
+      const plans = await tx.select({
+        lotId: lotParticipationPlans.lotId, checklistConfirmedAt: lotParticipationPlans.checklistConfirmedAt,
+      }).from(lotParticipationPlans).where(eq(lotParticipationPlans.organizationId, organizationId));
       const changes = await tx.select().from(sourceChanges).where(and(eq(sourceChanges.organizationId, organizationId),
         eq(sourceChanges.reviewState, "review_required")));
-      return { lots, tasks, checklist, dossier, changes };
+      return { lots, tasks, checklist, dossier, changes, plans };
     });
   }
 

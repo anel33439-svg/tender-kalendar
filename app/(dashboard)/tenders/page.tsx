@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AddTender } from "@/components/tenders/add-tender";
 import { lotStatusLabels, lawLabels, procedureLabels, timeLabel } from "@/components/tenders/labels";
-import { attentionQueue } from "@/domain/tenders/dashboard";
+import { attentionQueue, dashboardReadiness } from "@/domain/tenders/dashboard";
 import { submissionDeadline } from "@/domain/tenders/plan";
 import { dashboardAccess } from "@/lib/dashboard-access";
 
@@ -16,6 +16,7 @@ export default async function TendersPage({ searchParams }: { searchParams: Prom
     </>
   );
   const data = await scope.getDashboardData();
+  const readiness = dashboardReadiness(data, organization.timezone);
   const visible = data.lots.filter(({ lot }) => lot.sourceListed);
   const riskLotIds = new Set(attentionQueue(data, organization.timezone, new Date())
     .filter(({ risk }) => risk === "critical").map(({ href }) => href.split("#")[0].split("/").at(-1)));
@@ -30,6 +31,7 @@ export default async function TendersPage({ searchParams }: { searchParams: Prom
         <section className="panel lot-list" aria-label="Список лотов">
           {visible.map(({ lot, notice }) => {
             const deadline = submissionDeadline(lot);
+            const packageStatus = readiness.get(lot.id);
             return (
               <article className="lot-list-row" key={lot.id}>
                 <div>
@@ -39,8 +41,8 @@ export default async function TendersPage({ searchParams }: { searchParams: Prom
                 </div>
                 <div className="lot-list-status">
                   <span className="status-pill">{lotStatusLabels[lot.status]}</span>
-                  <span className="subtle">{lot.documentReadiness === "ready" ? "Пакет готов" :
-                    lot.documentReadiness === "incomplete" ? "Пакет неполный" : "Пакет не проверен"}</span>
+                  <span className="subtle">{packageStatus === "ready" ? "Пакет готов" :
+                    packageStatus === "incomplete" ? "Пакет неполный" : "Пакет не проверен"}</span>
                   {riskLotIds.has(lot.id) && <span className="critical-text">! Не хватает времени</span>}
                 </div>
                 <div className="lot-list-date">

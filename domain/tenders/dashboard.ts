@@ -1,6 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { createDashboardRepository } from "./dashboard-repository";
-import { checklistDocumentReadiness, submissionDeadline } from "./plan";
+import { checklistDocumentReadiness, evaluatePackageReadiness, submissionDeadline } from "./plan";
 import type { LotStatus, TenderLot } from "./types";
 
 type DashboardData = Awaited<ReturnType<ReturnType<typeof createDashboardRepository>["getDashboardData"]>>;
@@ -8,6 +8,23 @@ export const activeLot = (lot: TenderLot) => lot.sourceListed &&
   !(["lost", "rejected", "contract_signed", "declined", "cancelled", "archived"] as LotStatus[]).includes(lot.status);
 const openTask = (status: string, scheduleState: string) =>
   !["done", "not_participating"].includes(status) && scheduleState !== "satisfied_by_dossier";
+
+const preSubmissionStatuses: ReadonlySet<LotStatus> = new Set([
+  "found", "assessment", "awaiting_decision", "participating", "preparation", "ready",
+]);
+
+export function dashboardReadiness(data: DashboardData, zone: string) {
+  const plans = new Map(data.plans.map((plan) => [plan.lotId, plan]));
+  const checklist = Map.groupBy(data.checklist, ({ lotId }) => lotId);
+  return new Map(data.lots.map(({ lot }) => {
+    const plan = plans.get(lot.id);
+    if (!plan || !lot.sourceListed || !preSubmissionStatuses.has(lot.status)) return [lot.id, lot.documentReadiness];
+    const { ready } = evaluatePackageReadiness(
+      checklist.get(lot.id) ?? [], data.dossier, submissionDeadline(lot), zone, plan.checklistConfirmedAt,
+    );
+    return [lot.id, ready ? "ready" : "incomplete"];
+  }));
+}
 
 const milestones = [
   ["Подача заявки", "sourceSubmissionAt", "manualSubmissionAt"],
@@ -84,8 +101,7 @@ export function attentionQueue(data: DashboardData, zone: string, now: Date): At
   }
   for (const document of data.checklist) {
     const lot = listed.get(document.lotId);
-    if (!lot || document.stage !== "submission" || !document.required ||
-      !["found", "assessment", "awaiting_decision", "participating", "preparation", "ready"].includes(lot.status)) continue;
+    if (!lot || document.stage !== "submission" || !document.required || !preSubmissionStatuses.has(lot.status)) continue;
     const deadline = submissionDeadline(lot);
     if (checklistDocumentReadiness(document, data.dossier, deadline, zone) === "expires_before_submission") {
       fromLot(lot, "expiring", document.id, document.title, deadline, "#doc-" + document.id);

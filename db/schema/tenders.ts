@@ -1,10 +1,11 @@
 import { sql } from "drizzle-orm";
 import {
-  boolean, check, foreignKey, index, pgEnum, pgTable, timestamp, unique, uniqueIndex, uuid, varchar,
+  bigint, boolean, check, foreignKey, index, integer, pgEnum, pgTable, primaryKey, timestamp, unique, uniqueIndex, uuid, varchar,
 } from "drizzle-orm/pg-core";
 import {
   decisionKinds, lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses, lotStatuses,
-  maxReasonLength, tenderLaws, tenderPlatforms, tenderProcedures, tenderSources,
+  assessmentExecutorRoles, maxAssessmentAmountMinor, maxReasonLength, minMarginBasisPoints,
+  securityMethods, technicalFeasibilities, tenderLaws, tenderPlatforms, tenderProcedures, tenderSources,
 } from "../../domain/tenders/types";
 import { organizations } from "./organizations";
 
@@ -18,6 +19,9 @@ export const lotDocumentStatus = pgEnum("lot_document_status", lotDocumentStatus
 export const lotBidSecurityStatus = pgEnum("lot_bid_security_status", lotBidSecurityStatuses);
 export const lotDecision = pgEnum("lot_decision", decisionKinds);
 export const lotDecisionMakerRole = pgEnum("lot_decision_maker_role", ["director"]);
+export const lotTechnicalFeasibility = pgEnum("lot_technical_feasibility", technicalFeasibilities);
+export const lotAssessmentExecutorRole = pgEnum("lot_assessment_executor_role", assessmentExecutorRoles);
+export const lotSecurityMethod = pgEnum("lot_security_method", securityMethods);
 
 const instant = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -72,6 +76,31 @@ export const tenderLots = pgTable("tender_lots", {
   uniqueIndex("tender_lots_notice_listed_lot_number_uq").on(table.organizationId, table.noticeId, table.lotNumber)
     .where(sql`${table.sourceListed} = true`),
   unique("tender_lots_notice_source_lot_uq").on(table.organizationId, table.noticeId, table.sourceLotId),
+]);
+
+export const lotAssessments = pgTable("lot_assessments", {
+  organizationId: uuid("organization_id").notNull().references(() => organizations.id),
+  lotId: uuid("lot_id").notNull(),
+  technicalFeasibility: lotTechnicalFeasibility("technical_feasibility"),
+  executorRole: lotAssessmentExecutorRole("executor_role").notNull(),
+  documentationReviewed: boolean("documentation_reviewed").notNull().default(false),
+  initialPriceMinor: bigint("initial_price_minor", { mode: "number" }),
+  estimatedCostMinor: bigint("estimated_cost_minor", { mode: "number" }),
+  estimatedMarginBps: integer("estimated_margin_bps"),
+  bidSecurityAmountMinor: bigint("bid_security_amount_minor", { mode: "number" }),
+  bidSecurityMethod: lotSecurityMethod("bid_security_method"),
+  keyRisks: varchar("key_risks", { length: maxReasonLength }),
+}, (table) => [
+  primaryKey({ columns: [table.organizationId, table.lotId] }),
+  foreignKey({
+    name: "lot_assessments_organization_lot_fk",
+    columns: [table.organizationId, table.lotId],
+    foreignColumns: [tenderLots.organizationId, tenderLots.id],
+  }),
+  check("lot_assessment_price_bounds", sql`${table.initialPriceMinor} between 0 and ${sql.raw(String(maxAssessmentAmountMinor))}`),
+  check("lot_assessment_cost_bounds", sql`${table.estimatedCostMinor} between 0 and ${sql.raw(String(maxAssessmentAmountMinor))}`),
+  check("lot_assessment_security_bounds", sql`${table.bidSecurityAmountMinor} between 0 and ${sql.raw(String(maxAssessmentAmountMinor))}`),
+  check("lot_assessment_margin_bounds", sql`${table.estimatedMarginBps} between ${sql.raw(String(minMarginBasisPoints))} and 10000`),
 ]);
 
 export const lotDecisions = pgTable("lot_decisions", {
