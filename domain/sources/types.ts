@@ -15,6 +15,7 @@ export const sourceUrlSchema = z.string().max(2048).transform((value, ctx) => {
     return z.NEVER;
   }
   if (params.length) url.searchParams.sort();
+  else url.search = "";
   return url.href;
 });
 const instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString());

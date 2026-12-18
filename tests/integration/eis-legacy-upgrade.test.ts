@@ -145,3 +145,43 @@ it("retains historical dependencies when restoring an acquisition from an edited
     await client.close();
   }
 }, 15_000);
+
+it("canonicalizes safe legacy query spellings and replays the same revision after upgrading", async () => {
+  const { db, client, upgrade, notice, baseline, saveBaseline, scope } = await setupLegacy();
+  try {
+    const rawLinks = [
+      "https://documents.example.test/amp?id=7&",
+      "https://documents.example.test/encoded?%69d=%37",
+      "https://documents.example.test/empty?",
+      "https://documents.example.test/mixed?&&regNumber=8&&%69d=%37&",
+    ];
+    const canonicalLinks = [
+      "https://documents.example.test/amp?id=7",
+      "https://documents.example.test/empty",
+      "https://documents.example.test/encoded?id=7",
+      "https://documents.example.test/mixed?id=7&regNumber=8",
+    ];
+    const payload = { ...baseline, notice: { ...baseline.notice, documentLinks: rawLinks,
+      lots: [{ ...baseline.notice.lots[0], documentLinks: rawLinks }],
+    } };
+    const stored = await saveBaseline(payload);
+    await db.insert(schema.sourceChanges).values({ organizationId, noticeId: notice.id, snapshotId: stored.id,
+      field: "documentLinks", oldValue: [], newValue: rawLinks, fingerprint: "public-hrefs", detectedAt: initialCheck,
+      affectedTaskIds: [] });
+    await upgrade();
+
+    const [migrated] = await db.select().from(schema.sourceSnapshots);
+    expect.soft(migrated.payload.notice.documentLinks).toEqual(canonicalLinks);
+    expect.soft(migrated.payload.notice.lots[0].documentLinks).toEqual(canonicalLinks);
+    expect.soft(normalizeSnapshot(payload).notice.documentLinks).toEqual(canonicalLinks);
+    expect.soft(await scope.listSourceChanges(notice.id)).toEqual([
+      expect.objectContaining({ fingerprint: "public-hrefs", newValue: canonicalLinks }),
+    ]);
+    expect(await scope.applySourceChanges({ noticeId: notice.id, snapshot: payload, detectedAt }))
+      .toMatchObject({ disposition: "replayed", changes: [] });
+    expect(await db.select().from(schema.sourceSnapshots)).toHaveLength(1);
+    expect(await scope.listSourceChanges(notice.id)).toHaveLength(1);
+  } finally {
+    await client.close();
+  }
+}, 15_000);

@@ -1,19 +1,40 @@
 ALTER TABLE "source_snapshots" ALTER COLUMN "content_hash" DROP NOT NULL;--> statement-breakpoint
+-- Only ASCII letters and digits can survive the public query allowlist.
+-- Decode those bytes after splitting pairs, keeping encoded separators inert.
+CREATE FUNCTION pg_temp.eis_public_query_component(component text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $cleanup$
+  SELECT coalesce(string_agg(
+    CASE WHEN octet BETWEEN 48 AND 57 OR octet BETWEEN 65 AND 90 OR octet BETWEEN 97 AND 122
+      THEN chr(octet) ELSE token END,
+    '' ORDER BY ordinal
+  ), '')
+  FROM (
+    SELECT matched[1] AS token, ordinal,
+      CASE WHEN matched[1] ~ '^%[0-9a-fA-F]{2}$' THEN get_byte(decode(substr(matched[1], 2), 'hex'), 0) END AS octet
+    FROM regexp_matches(component, '%[0-9a-fA-F]{2}|.', 'g') WITH ORDINALITY AS entries(matched, ordinal)
+  ) AS tokens
+$cleanup$;--> statement-breakpoint
 CREATE FUNCTION pg_temp.eis_public_link(link text, allow_base boolean) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT AS $cleanup$
   WITH parts AS (
     SELECT regexp_replace(link, '[?#].*$', '') AS base,
       substring(split_part(link, '#', 1) FROM '^[^?]*[?](.*)$') AS query
-  ), parameters AS (
-    SELECT string_agg(value, '&' ORDER BY split_part(value, '=', 1) COLLATE "C") AS normalized,
-      count(*) = count(DISTINCT split_part(value, '=', 1)) AND
-      bool_and(value ~ '^(regNumber|purchaseNumber|noticeNumber|lotNumber|id)=[0-9]{1,32}$') AS is_public
+  ), decoded AS (
+    SELECT pg_temp.eis_public_query_component(split_part(value, '=', 1)) AS name,
+      pg_temp.eis_public_query_component(coalesce(substring(value FROM '^[^=]*=(.*)$'), '')) AS parameter
     FROM parts CROSS JOIN LATERAL unnest(string_to_array(parts.query, '&')) AS entry(value)
+    WHERE value <> ''
+  ), parameters AS (
+    SELECT string_agg(name || '=' || parameter, '&' ORDER BY name COLLATE "C") AS normalized,
+      count(*) AS pair_count, count(*) = count(DISTINCT name) AND
+      bool_and(name IN ('regNumber', 'purchaseNumber', 'noticeNumber', 'lotNumber', 'id')
+        AND parameter ~ '^[0-9]{1,32}$') AS is_public
+    FROM decoded
   )
   SELECT CASE
     WHEN base !~ '^https://[^/?#@]+' OR base ~ '^https://[^/?#]*@' THEN NULL
     WHEN strpos(link, '#') > 0 AND NOT allow_base THEN NULL
-    WHEN coalesce(query, '') = '' THEN base
+    WHEN pair_count = 0 THEN base
     WHEN is_public THEN base || '?' || normalized
     WHEN allow_base THEN base
     ELSE NULL
@@ -60,4 +81,5 @@ SET "source_url" = pg_temp.eis_public_link("source_url", true),
     "platform_url" = pg_temp.eis_public_link("platform_url", true)
 WHERE "source" = 'eis';--> statement-breakpoint
 DROP FUNCTION pg_temp.eis_public_links(jsonb);--> statement-breakpoint
-DROP FUNCTION pg_temp.eis_public_link(text, boolean);
+DROP FUNCTION pg_temp.eis_public_link(text, boolean);--> statement-breakpoint
+DROP FUNCTION pg_temp.eis_public_query_component(text);
