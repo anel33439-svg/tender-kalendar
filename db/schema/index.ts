@@ -6,3 +6,4 @@ export * from "./tasks";
 export * from "./documents";
 export * from "./users";
 export * from "./sources";
+export * from "./yandex-disk";

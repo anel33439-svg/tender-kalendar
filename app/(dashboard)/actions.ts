@@ -142,7 +142,7 @@ export async function saveDocument(lotId: string, documentId: string, _previous:
   try {
     await scope.updateLotDocument(lotId, documentId, {
       status: z.enum(documentStatuses).parse(value(form, "status")), comment: optional(form, "comment"),
-      externalUrl: optional(form, "externalUrl"), dossierDocumentId: optional(form, "dossierDocumentId") ?? undefined,
+      externalUrl: optional(form, "externalUrl"), dossierDocumentId: form.has("dossierDocumentId") ? optional(form, "dossierDocumentId") : undefined,
     });
   } catch (error) {
     return describe(error);

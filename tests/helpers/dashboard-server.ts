@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { dashboardTestSecret } from "../e2e/dashboard-session";
@@ -24,6 +26,9 @@ const child = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev",
     PILOT_ORGANIZATION_NAME: "Пилотная организация",
     YANDEX_CLIENT_ID: "playwright-yandex-client",
     YANDEX_CLIENT_SECRET: "playwright-yandex-secret",
+    YANDEX_DISK_CLIENT_ID: "playwright-disk-app-id",
+    YANDEX_DISK_CLIENT_SECRET: "playwright-disk-app-secret",
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(resolve("tests/helpers/dashboard-disk-mock.mjs")).href}`].filter(Boolean).join(" "),
     NEXT_TELEMETRY_DISABLED: "1",
   },
 });

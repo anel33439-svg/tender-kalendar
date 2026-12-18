@@ -122,8 +122,8 @@ it("retains historical dependencies when restoring an acquisition from an edited
     await db.insert(schema.lotTaskDependencies).values({
       organizationId, lotId: lot.id, taskId: check.id, prerequisiteId: technical.id,
     });
-    await db.insert(schema.dossierDocuments).values({ organizationId, type: "tax_clearance", title: "Tax clearance",
-      externalUrl: "https://disk.yandex.ru/d/document", expiresOn: "2026-08-28" });
+    await db.execute(sql`insert into dossier_documents (organization_id, type, title, external_url, expires_on)
+      values (${organizationId}, 'tax_clearance', 'Tax clearance', 'https://disk.yandex.ru/d/document', '2026-08-28')`);
     await upgrade();
     const snapshot = { id: "after-extension", notice: { ...baseline.notice, updatedAt: detectedAt.toISOString(),
       lots: [{ ...baseline.notice.lots[0], submissionAt: "2026-09-02T08:00:00Z" }],

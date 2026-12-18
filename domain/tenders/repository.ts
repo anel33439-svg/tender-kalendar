@@ -96,7 +96,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
   { userId, organizationId }: SpecialistSession,
   withMembership: <Result>(operation: (tx: TenderConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
-  const plans = createPlanRepository<Driver>(organizationId, withMembership);
+  const plans = createPlanRepository<Driver>({ organizationId, userId }, withMembership);
   const sources = createSourceOperations<Driver>({ userId, organizationId }, withMembership);
   const dashboard = createDashboardRepository<Driver>(organizationId, withMembership);
   function noticeFilter(noticeId: string) {

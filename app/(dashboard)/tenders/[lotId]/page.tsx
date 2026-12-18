@@ -13,6 +13,8 @@ import { LotMilestones } from "@/components/tenders/lot-milestones";
 import { dossierReadiness, submissionDeadline } from "@/domain/tenders/plan";
 import { lawLabels, lotMilestones, lotStatusLabels, platformLabels, procedureLabels, safeLink, securityLabels, timeLabel } from "@/components/tenders/labels";
 import { acknowledgeChange, changeLot } from "../../actions";
+import { diskSettings } from "@/lib/disk-config";
+import { createLotDiskFolders } from "../../documents/actions";
 
 export default async function LotPage({ params }: { params: Promise<{ lotId: string }> }) {
   const { scope, organization } = await dashboardAccess();
@@ -26,6 +28,9 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
   const changes = notice.source === "eis" ? (await scope.listSourceChanges(notice.id))
     .filter(({ lotId: linkedLotId }) => !linkedLotId || linkedLotId === lotId) : [];
   const packageState = lot.planStatus === "generated" ? await scope.getLotPackageReadiness(lotId) : null;
+  const diskConfig = diskSettings();
+  const diskStatus = diskConfig ? await scope.yandexDisk(diskConfig).status() : null;
+  const diskConnected = Boolean(diskStatus && !diskStatus.disconnectPending);
   const zone = organization.timezone;
   const showAssessment = lot.sourceListed && ["found", "assessment", "awaiting_decision"].includes(lot.status);
   const assessment = await scope.getLotAssessment(lotId);
@@ -81,7 +86,7 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
             </section>
           )}
           {packageState && <LotDocuments lot={lot} documents={packageState.documents} dossier={dossier}
-            confirmed={Boolean(packageState.checklistConfirmedAt)} ready={packageState.ready} />}
+            confirmed={Boolean(packageState.checklistConfirmedAt)} ready={packageState.ready} diskConnected={diskConnected} />}
           {history.tasks.length > 0 && <LotTasks lotId={lotId} tasks={history.tasks} editable={activeLot(lot)} zone={zone} />}
           {changes.length > 0 && (
             <section className="panel lot-section">
@@ -153,6 +158,12 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
               </ActionForm>
             ) : <p>{securityLabels[lot.bidSecurityStatus]}</p>}
           </section>
+          {diskConnected && activeLot(lot) && <section className="panel context-panel">
+            <h2>Папки лота</h2>
+            {diskStatus?.basePath
+              ? <ActionForm action={createLotDiskFolders.bind(null, lotId)}><button className="button">Создать папки на Диске</button></ActionForm>
+              : <Link href="/documents?browse=1#disk-picker">Выбрать корпоративную папку</Link>}
+          </section>}
           {history.siblings.length > 1 && <section className="panel context-panel">
             <h2>Лоты одной закупки</h2>
             <ul className="plain-list lot-siblings">

@@ -78,6 +78,13 @@
       "when": 1797604046041,
       "tag": "0010_lot_assessment",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797605802775,
+      "tag": "0011_yandex_disk_dossier",
+      "breakpoints": true
     }
   ]
 }

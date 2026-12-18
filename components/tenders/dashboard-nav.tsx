@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, ClipboardList, ListChecks } from "lucide-react";
+import { CalendarDays, ClipboardList, Files, ListChecks } from "lucide-react";
 
 const sections = [
   { href: "/attention", label: "Внимание", Icon: ListChecks },
   { href: "/tenders", label: "Тендеры", Icon: ClipboardList },
   { href: "/calendar", label: "Календарь", Icon: CalendarDays },
+  { href: "/documents", label: "Документы", Icon: Files },
 ];
 export function DashboardNav() {
   const pathname = usePathname();

@@ -6,6 +6,8 @@ import type { CalendarDayInput } from "../domain/calendar/types";
 import { createTenderRepository } from "../domain/tenders/repository";
 import type { LotTransition } from "../domain/tenders/types";
 import { TenderWorkflowError } from "../domain/tenders/workflow";
+import { createDiskRepository } from "../integrations/yandex-disk/repository";
+import { DiskError, type DiskSettings } from "../integrations/yandex-disk/types";
 import type { SpecialistSession } from "../lib/auth-config";
 import { createPrivilegedDb } from "./privileged";
 import { pilot } from "./pilot";
@@ -216,7 +218,20 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
         }
       },
     );
-    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, ...tenders };
+    function yandexDisk(settings: DiskSettings | null) {
+      return createDiskRepository<DriverResult>({ userId, organizationId }, settings, async (operation) => {
+        try {
+          return await db.transaction(async (tx) => {
+            await requireMembership(tx, userId, organizationId, true);
+            return operation(tx);
+          });
+        } catch (error) {
+          if (error instanceof OrganizationScopeError || error instanceof DiskError) throw error;
+          throw new DiskError("provider_unavailable");
+        }
+      });
+    }
+    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, yandexDisk, ...tenders };
   }
 
   function transitionLot(lotId: string, transition: LotTransition, actor: SpecialistSession) {

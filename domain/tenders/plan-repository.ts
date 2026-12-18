@@ -4,10 +4,12 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type * as schema from "../../db/schema";
 import { businessCalendarDays } from "../../db/schema/business-calendar";
+import { auditLog } from "../../db/schema/audit";
 import { dossierDocuments, lotRequiredDocuments } from "../../db/schema/documents";
 import { organizations } from "../../db/schema/organizations";
 import { lotParticipationPlans, lotTaskDependencies, lotTasks, procedureTemplates } from "../../db/schema/tasks";
 import { tenderLots, tenderNotices } from "../../db/schema/tenders";
+import { diskReference } from "../../integrations/yandex-disk/types";
 import { BusinessCalendar, parsePlainDate } from "../calendar/business-calendar";
 import { documentCommentLimit } from "../documents/readiness";
 import {
@@ -26,6 +28,7 @@ const comment = boundedText(documentCommentLimit).nullish();
 const documentPatch = z.object({
   status: z.enum(documentStatuses).optional(),
   externalUrl: externalUrl.nullish(),
+  diskReference: diskReference.nullish(),
   comment,
   dossierDocumentId: id.nullish(),
   maxAgeDays: z.int().min(0).max(3660).nullish(),
@@ -51,6 +54,7 @@ const dossierInput = z.object({
   type: z.enum(dossierTypes),
   title: boundedText(250),
   externalUrl: externalUrl.nullish(),
+  diskReference: diskReference.nullish(),
   version: boundedText(100).nullish(),
   issuedOn: plainDate.nullish(),
   expiresOn: plainDate.nullish(),
@@ -93,7 +97,7 @@ const canEditSubmissionPackage = (lot: TenderLot) =>
   ["participating", "preparation", "ready"].includes(lot.status);
 
 export function createPlanRepository<Driver extends PgQueryResultHKT>(
-  organizationId: string,
+  { organizationId, userId }: { organizationId: string; userId: string },
   withMembership: <Result>(operation: (tx: PlanConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
   const templatesFilter = eq(procedureTemplates.organizationId, organizationId);
@@ -275,14 +279,18 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
 
   function upsertDossierDocument(input: z.input<typeof dossierInput>) {
     return withMembership(async (tx) => {
-      const { id, ...document } = parsePlanValue(dossierInput, input);
+      const { id, diskReference: disk, ...fields } = parsePlanValue(dossierInput, input);
+      const document = { ...fields, diskPath: disk === undefined ? undefined : disk?.path ?? null,
+        diskResourceId: disk === undefined ? undefined : disk?.resourceId ?? null };
       if (!id) {
         const [created] = await tx.insert(dossierDocuments).values({ ...document, organizationId }).returning();
+        await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: created.id });
         return created;
       }
       const [saved] = await tx.update(dossierDocuments).set(document)
         .where(and(dossierFilter, eq(dossierDocuments.id, id), eq(dossierDocuments.type, document.type))).returning();
       if (!saved) throw new TenderWorkflowError("not_found");
+      await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: saved.id });
       return saved;
     });
   }
@@ -331,10 +339,13 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
   function updateLotDocument(lotId: string, documentId: string, input: z.input<typeof documentPatch>) {
     return withMembership(async (tx) => {
       const lot = await lockLot(tx, lotId);
-      const data = parsePlanValue(documentPatch, input);
+      const { diskReference: disk, ...fields } = parsePlanValue(documentPatch, input);
       const filter = and(documentsFilter(lotId), eq(lotRequiredDocuments.id, parsePlanValue(id, documentId)));
       const [existing] = await tx.select().from(lotRequiredDocuments).where(filter);
       if (!existing) throw new TenderWorkflowError("not_found");
+      const reference = disk === undefined && fields.externalUrl !== undefined && fields.externalUrl !== existing.externalUrl ? null : disk;
+      const data = { ...fields, diskPath: reference === undefined ? undefined : reference?.path ?? null,
+        diskResourceId: reference === undefined ? undefined : reference?.resourceId ?? null };
       if (!canEditSubmissionPackage(lot) && !(lot.status === "won" && existing.stage === "contract")) {
         throw new TenderWorkflowError("invalid_transition");
       }
@@ -353,6 +364,9 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       }
       const [saved] = Object.values(data).some((value) => value !== undefined)
         ? await tx.update(lotRequiredDocuments).set(data).where(filter).returning() : [existing];
+      if (reference !== undefined) {
+        await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: saved.id });
+      }
       if (existing.stage === "submission") await refreshSummary(tx, lot);
       return saved;
     });

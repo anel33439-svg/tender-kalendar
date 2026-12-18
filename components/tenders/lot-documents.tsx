@@ -1,4 +1,5 @@
 import { Check, FileWarning } from "lucide-react";
+import Link from "next/link";
 import { changeLot, saveDocument } from "@/app/(dashboard)/actions";
 import type { DossierDocument, LotRequiredDocument } from "@/domain/tenders/plan";
 import type { ReadinessResult } from "@/domain/documents/readiness";
@@ -7,8 +8,8 @@ import { ActionForm } from "./action-form";
 import { documentLabels, readinessLabels, safeLink } from "./labels";
 
 type Row = LotRequiredDocument & { readiness: ReadinessResult };
-export function LotDocuments({ lot, documents, dossier, confirmed, ready }: {
-  lot: TenderLot; documents: Row[]; dossier: DossierDocument[]; confirmed: boolean; ready: boolean;
+export function LotDocuments({ lot, documents, dossier, confirmed, ready, diskConnected }: {
+  lot: TenderLot; documents: Row[]; dossier: DossierDocument[]; confirmed: boolean; ready: boolean; diskConnected: boolean;
 }) {
   const canEdit = lot.sourceListed && ["participating", "preparation", "ready"].includes(lot.status);
   const visible = documents.filter(({ stage }) => stage === "submission" || ["won", "contract_signed", "archived"].includes(lot.status));
@@ -60,9 +61,12 @@ export function LotDocuments({ lot, documents, dossier, confirmed, ready }: {
                   </div>
                   <button className="button">Сохранить документ</button>
                 </ActionForm>
+                {diskConnected && doc.kind !== "dossier" && <Link className="back-link document-form"
+                  href={`/documents?browse=1&lot=${lot.id}&document=${doc.id}#disk-picker`}>Выбрать с Яндекс Диска</Link>}
               </div>
             ) : <p className="document-form">{doc.comment || documentLabels[doc.status]}</p>}
-            {link && <a className="back-link document-form" href={link} rel="noreferrer">Открыть файл</a>}
+            {doc.diskPath && <p className="subtle document-form document-path">Путь на Диске: {doc.diskPath.slice(6)}</p>}
+            {link && <a className="back-link document-form" href={link} rel="noreferrer">{doc.diskPath ? "Открыть в Яндекс Диске" : "Открыть файл"}</a>}
           </details>
         );
       })}

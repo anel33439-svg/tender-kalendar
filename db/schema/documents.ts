@@ -17,6 +17,8 @@ export const dossierDocuments = pgTable("dossier_documents", {
   type: dossierType("type").notNull(),
   title: varchar("title", { length: 250 }).notNull(),
   externalUrl: varchar("external_url", { length: 2048 }),
+  diskPath: varchar("disk_path", { length: 1024 }),
+  diskResourceId: varchar("disk_resource_id", { length: 255 }),
   version: varchar("version", { length: 100 }),
   issuedOn: date("issued_on"),
   expiresOn: date("expires_on"),
@@ -44,6 +46,8 @@ export const lotRequiredDocuments = pgTable("lot_required_documents", {
   maxAgeDays: integer("max_age_days"),
   status: lotChecklistDocumentStatus("status").notNull().default("not_started"),
   externalUrl: varchar("external_url", { length: 2048 }),
+  diskPath: varchar("disk_path", { length: 1024 }),
+  diskResourceId: varchar("disk_resource_id", { length: 255 }),
   comment: varchar("comment", { length: 1000 }),
 }, (table) => [
   unique("lot_required_documents_organization_lot_key_uq").on(table.organizationId, table.lotId, table.key),
