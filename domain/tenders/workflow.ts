@@ -1,0 +1,60 @@
+import { z } from "zod";
+import { lotStatuses, maxReasonLength } from "./types";
+import type { DecisionKind, LotStatus, LotTransition } from "./types";
+
+const allowedTransitions: Record<LotStatus, readonly LotStatus[]> = {
+  found: ["assessment", "cancelled"],
+  assessment: ["awaiting_decision", "cancelled"],
+  awaiting_decision: ["participating", "declined", "assessment", "cancelled"],
+  participating: ["preparation", "cancelled"],
+  preparation: ["ready", "cancelled"],
+  ready: ["submitted", "cancelled"],
+  submitted: ["procedure", "cancelled"],
+  procedure: ["won", "lost", "rejected", "cancelled"],
+  won: ["contract_signed", "cancelled"],
+  lost: ["archived"],
+  rejected: ["archived"],
+  contract_signed: ["archived"],
+  declined: ["archived"],
+  cancelled: ["archived"],
+  archived: [],
+};
+
+const transitionsWithDecision: Partial<Record<LotStatus, DecisionKind>> = {
+  participating: "participating",
+  declined: "declined",
+  assessment: "needs_information",
+};
+const transitionInput = z.object({
+  to: z.enum(lotStatuses),
+  occurredAt: z.date(),
+  reason: z.string().trim().max(maxReasonLength).refine((reason) => !reason.includes("\0")).nullish(),
+});
+
+const errorMessages = {
+  invalid_input: "Invalid tender input",
+  invalid_transition: "This lot transition is not available",
+  reason_required: "A reason is required for this outcome",
+  not_found: "Tender record not found",
+  conflict: "A tender record with this reference already exists",
+};
+
+export class TenderWorkflowError extends Error {
+  constructor(readonly code: keyof typeof errorMessages) {
+    super(errorMessages[code]);
+    this.name = "TenderWorkflowError";
+  }
+}
+
+export function resolveLotTransition(from: LotStatus, transition: LotTransition) {
+  const parsed = transitionInput.safeParse(transition);
+  if (!parsed.success) throw new TenderWorkflowError("invalid_input");
+  const { to, occurredAt } = parsed.data;
+  const reason = parsed.data.reason || null;
+  if (!allowedTransitions[from].includes(to)) throw new TenderWorkflowError("invalid_transition");
+  if ((to === "declined" || to === "rejected") && reason === null) {
+    throw new TenderWorkflowError("reason_required");
+  }
+  const decision = from === "awaiting_decision" ? transitionsWithDecision[to] ?? null : null;
+  return { to, occurredAt, reason, decision };
+}

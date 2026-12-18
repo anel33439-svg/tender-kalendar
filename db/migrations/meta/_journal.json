@@ -29,6 +29,13 @@
       "when": 1797563328818,
       "tag": "0003_pilot_specialist_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797564786361,
+      "tag": "0004_tender_lot_workflow",
+      "breakpoints": true
     }
   ]
 }

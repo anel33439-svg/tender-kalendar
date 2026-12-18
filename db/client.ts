@@ -3,6 +3,9 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
 import type { CalendarDayInput } from "../domain/calendar/types";
+import { createTenderRepository } from "../domain/tenders/repository";
+import type { LotTransition } from "../domain/tenders/types";
+import type { SpecialistSession } from "../lib/auth-config";
 import { createPrivilegedDb } from "./privileged";
 import { pilot } from "./pilot";
 import * as schema from "./schema";
@@ -197,10 +200,21 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
       });
     }
 
-    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar };
+    const tenders = createTenderRepository<DriverResult>(
+      { userId, organizationId },
+      (operation) => db.transaction(async (tx) => {
+        await requireMembership(tx, userId, organizationId, true);
+        return operation(tx);
+      }),
+    );
+    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, ...tenders };
   }
 
-  return { requireOrganizationScope, resolvePilotIdentity, writeAuditEvent, forOrganization };
+  function transitionLot(lotId: string, transition: LotTransition, actor: SpecialistSession) {
+    return forOrganization(actor.userId, actor.organizationId).transitionLot(lotId, transition);
+  }
+
+  return { requireOrganizationScope, resolvePilotIdentity, writeAuditEvent, forOrganization, transitionLot };
 }
 
 export function createDb(databaseUrl: string) {
