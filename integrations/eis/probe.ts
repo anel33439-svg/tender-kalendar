@@ -19,6 +19,8 @@ interface ProbeRow {
   lastUpdatedAt?: string;
   hasChangeMarker?: boolean;
   changeFeedOk?: boolean;
+  revisionObserved?: boolean;
+  stableLotIdentity?: boolean;
   error?: SourceErrorCode;
 }
 
@@ -60,7 +62,13 @@ export async function probeEisSource(
         throw new EisSourceError("invalid_payload");
       }
       const changeFeedOk = next.updatedAt >= initial.updatedAt;
-      if (next.changeMarker && changeFeedOk) combinations.add(`${next.law}:${next.procedure}`);
+      const revisionObserved = next.updatedAt > initial.updatedAt &&
+        Boolean(initial.changeMarker && next.changeMarker && initial.changeMarker !== next.changeMarker);
+      const initialIds = new Set(initial.lots.map((lot) => lot.sourceLotId));
+      const stableLotIdentity = next.lots.some((lot) => initialIds.has(lot.sourceLotId));
+      if (revisionObserved && stableLotIdentity && initial.law === next.law && initial.procedure === next.procedure) {
+        combinations.add(`${next.law}:${next.procedure}`);
+      }
       rows.push({
         sample: index + 1, latencyMs: elapsed(), law: next.law, procedure: next.procedure,
         lots: next.lots.length, submissionDeadlines: next.lots.length,
@@ -68,7 +76,7 @@ export async function probeEisSource(
         bidSecurityValues: next.lots.filter((lot) => lot.bidSecurity).length,
         contractSecurityValues: next.lots.filter((lot) => lot.contractSecurity).length,
         hasPlatformLink: Boolean(next.platformUrl), lastUpdatedAt: next.updatedAt,
-        hasChangeMarker: Boolean(next.changeMarker), changeFeedOk,
+        hasChangeMarker: Boolean(next.changeMarker), changeFeedOk, revisionObserved, stableLotIdentity,
       });
     } catch (error) {
       const code = error instanceof EisSourceError && sourceErrorCodes.includes(error.code) ? error.code : "unavailable";

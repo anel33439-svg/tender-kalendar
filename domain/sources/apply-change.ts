@@ -107,7 +107,7 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
       return {
         snapshot: current ?? null, lots,
         monitoringActive: !current?.payload.notice.cancelled && (lots.length === 0 || lots.some(
-          (lot) => canTransitionLot(lot.status, "cancelled"))),
+          (lot) => lot.sourceListed && canTransitionLot(lot.status, "cancelled"))),
         lastAttemptedAt: stored?.lastAttemptedAt ?? null, lastSuccessfulAt: stored?.lastSuccessfulAt ?? null,
         consecutiveFailures: stored?.consecutiveFailures ?? 0, lastErrorCode: stored?.lastErrorCode ?? null,
       };
@@ -163,8 +163,8 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
       const [saved] = replay ? [replay] : await tx.insert(sourceSnapshots).values({
         organizationId, noticeId, providerSnapshotId: snapshot.id, contentHash, payload: snapshot, detectedAt,
       }).returning();
-      if (current && (next.updatedAt < current.payload.notice.updatedAt ||
-        (replay && current.id !== replay.id && replay.contentHash !== current.contentHash))) {
+      if (current && contentHash !== current.contentHash &&
+        (next.updatedAt <= current.payload.notice.updatedAt || replay)) {
         await writeCheck(tx, noticeId, stored, detectedAt, { error: "invalid_payload" });
         return { disposition: "stale", snapshotId: saved.id, changes: [] };
       }
@@ -181,23 +181,27 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
       const trackedLots = await tx.select().from(tenderLots).where(lotsFilter(noticeId))
         .orderBy(tenderLots.id).for("update");
       const bySourceId = new Map(trackedLots.filter((lot) => lot.sourceLotId).map((lot) => [lot.sourceLotId!, lot]));
-      const legacyByNumber = new Map(trackedLots.filter((lot) => !lot.sourceLotId && lot.lotNumber)
+      const legacyByNumber = new Map(trackedLots.filter((lot) => lot.sourceListed && !lot.sourceLotId && lot.lotNumber)
         .map((lot) => [lot.lotNumber!, lot]));
       const affected = new Map<string, string[]>();
       const paused = new Map<string, string[]>();
       const incomingIds = new Set(next.lots.map((lot) => lot.sourceLotId));
+      for (const lot of trackedLots) {
+        if (lot.sourceListed && lot.sourceLotId && !incomingIds.has(lot.sourceLotId)) {
+          await tx.update(tenderLots).set({ sourceListed: false }).where(lotFilter(lot.id));
+        }
+      }
       for (const lot of next.lots) {
         const prior = bySourceId.get(lot.sourceLotId) ?? legacyByNumber.get(lot.lotNumber);
-        // A lot can be renumbered without losing participation records. Temporarily
-        // free previous numbers so two officially renumbered lots can swap numbers.
-        if (prior && prior.lotNumber !== lot.lotNumber) {
-          await tx.update(tenderLots).set({ lotNumber: null }).where(lotFilter(prior.id));
+        // Temporarily release the active number when two lots swap labels.
+        if (prior?.sourceListed && prior.lotNumber !== lot.lotNumber) {
+          await tx.update(tenderLots).set({ sourceListed: false }).where(lotFilter(prior.id));
         }
       }
       for (const lot of next.lots) {
         const previous = bySourceId.get(lot.sourceLotId) ?? legacyByNumber.get(lot.lotNumber);
         const dates = officialDates(lot);
-        const fields = { ...dates, sourceLotId: lot.sourceLotId, lotNumber: lot.lotNumber, title: lot.title };
+        const fields = { ...dates, sourceLotId: lot.sourceLotId, sourceListed: true, lotNumber: lot.lotNumber, title: lot.title };
         const [savedLot] = previous
           ? await tx.update(tenderLots).set(fields).where(lotFilter(previous.id)).returning()
           : await tx.insert(tenderLots).values({ organizationId, noticeId, ...fields }).returning();
@@ -206,7 +210,10 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
           paused.set(savedLot.id, await cancelLot(tx, savedLot, new Date(next.updatedAt)));
         } else if (previous && canTransitionLot(savedLot.status, "cancelled") &&
           Object.values(dateFields).some((key) => previous[key]?.getTime() !== dates[key]?.getTime())) {
-          affected.set(savedLot.id, await rescheduleTasks(tx, savedLot, detectedAt));
+          affected.set(savedLot.id, await rescheduleTasks(tx, savedLot, detectedAt, {
+            procedure: next.procedure, submissionChanged: previous.sourceSubmissionAt?.getTime() !==
+              savedLot.sourceSubmissionAt?.getTime(),
+          }));
         }
       }
       if (next.cancelled) {

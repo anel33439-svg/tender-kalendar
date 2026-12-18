@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  check, foreignKey, index, pgEnum, pgTable, timestamp, unique, uuid, varchar,
+  boolean, check, foreignKey, index, pgEnum, pgTable, timestamp, unique, uniqueIndex, uuid, varchar,
 } from "drizzle-orm/pg-core";
 import {
   decisionKinds, lotBidSecurityStatuses, lotDocumentStatuses, lotPlanStatuses, lotStatuses,
@@ -46,6 +46,7 @@ export const tenderLots = pgTable("tender_lots", {
   noticeId: uuid("notice_id").notNull(),
   lotNumber: varchar("lot_number", { length: 128 }),
   sourceLotId: varchar("source_lot_id", { length: 128 }),
+  sourceListed: boolean("source_listed").notNull().default(true),
   title: varchar("title", { length: 500 }).notNull(),
   status: lotStatus("status").notNull().default("found"),
   sourceSubmissionAt: instant("source_submission_at"),
@@ -68,7 +69,8 @@ export const tenderLots = pgTable("tender_lots", {
     foreignColumns: [tenderNotices.organizationId, tenderNotices.id],
   }),
   unique("tender_lots_organization_id_uq").on(table.organizationId, table.id),
-  unique("tender_lots_notice_lot_number_uq").on(table.organizationId, table.noticeId, table.lotNumber),
+  uniqueIndex("tender_lots_notice_listed_lot_number_uq").on(table.organizationId, table.noticeId, table.lotNumber)
+    .where(sql`${table.sourceListed} = true`),
   unique("tender_lots_notice_source_lot_uq").on(table.organizationId, table.noticeId, table.sourceLotId),
 ]);
 

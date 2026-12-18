@@ -57,6 +57,13 @@
       "when": 1797583503081,
       "tag": "0007_eis_source_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797584257934,
+      "tag": "0008_preserve_source_lot_and_dossier",
+      "breakpoints": true
     }
   ]
 }

@@ -57,8 +57,10 @@ it("retains seeded reminder dates when upgrading existing templates and plans fr
     const [template] = await db.insert(schema.procedureTemplates).values({
       organizationId: organization.id, procedure: notice.procedure, documents: [], tasks: [technical, check, editedRule],
     }).returning();
-    await db.insert(schema.lotParticipationPlans)
-      .values({ organizationId: organization.id, lotId: oldLot.id, templateId: template.id });
+    await db.execute(sql`
+      insert into lot_participation_plans (organization_id, lot_id, template_id)
+      values (${organization.id}, ${oldLot.id}, ${template.id})
+    `);
     // The legacy table does not have a duration_basis column.
     await db.execute(sql`
       insert into lot_tasks (

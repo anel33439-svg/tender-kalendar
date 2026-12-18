@@ -4,12 +4,17 @@ import { tenderLaws, tenderPlatforms, tenderProcedures } from "../tenders/types"
 export const registryNumberSchema = z.string().regex(/^\d{1,32}$/);
 export const sourceIdSchema = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/);
 const text = z.string().trim().min(1).max(500).regex(/^[^\u0000-\u001f\u007f]+$/u);
+const publicLinkParameters = new Set(["regNumber", "purchaseNumber", "noticeNumber", "lotNumber", "id"]);
 export const sourceUrlSchema = z.string().max(2048).transform((value, ctx) => {
   const url = URL.parse(value);
-  if (!url || url.protocol !== "https:" || url.username || url.password || url.href.length > 2048) {
+  const params = url ? [...url.searchParams] : [];
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.href.includes("#") ||
+    params.some(([name, parameter]) => !publicLinkParameters.has(name) || !registryNumberSchema.safeParse(parameter).success) ||
+    new Set(params.map(([name]) => name)).size !== params.length || url.href.length > 2048) {
     ctx.addIssue({ code: "custom", message: "Invalid source URL" });
     return z.NEVER;
   }
+  if (params.length) url.searchParams.sort();
   return url.href;
 });
 const instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value).toISOString());

@@ -7,23 +7,32 @@ import type { TaskRule } from "../documents/templates";
 import { scheduleTasks } from "../tenders/plan";
 import type { PlanConnection } from "../tenders/plan-repository";
 import type { TenderLot } from "../tenders/types";
+import { refreshDossierSchedule } from "./dossier-schedule";
+import type { SourceNotice } from "./types";
 
 export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   tx: PlanConnection<Driver>, lot: TenderLot, now: Date,
+  source: { procedure: SourceNotice["procedure"]; submissionChanged: boolean },
 ): Promise<string[]> {
   const lotFilter = and(eq(lotTasks.organizationId, lot.organizationId), eq(lotTasks.lotId, lot.id));
   const tasks = await tx.select().from(lotTasks).where(lotFilter);
-  if (tasks.every((task) => !isPending(task))) return [];
-  const edges = await tx.select().from(lotTaskDependencies).where(and(
-    eq(lotTaskDependencies.organizationId, lot.organizationId), eq(lotTaskDependencies.lotId, lot.id),
-  ));
+  if (!source.submissionChanged && tasks.every((task) => !isPending(task))) return [];
   const [organization] = await tx.select({ timezone: organizations.timezone }).from(organizations)
     .where(eq(organizations.id, lot.organizationId));
   const days = await tx.select().from(businessCalendarDays)
     .where(eq(businessCalendarDays.organizationId, lot.organizationId));
   const calendar = new BusinessCalendar(organization.timezone, days);
+  const dossier = source.submissionChanged
+    ? await refreshDossierSchedule(tx, lot, tasks, calendar, now, source.procedure)
+    : { changed: new Set<string>(), satisfied: new Set<string>(), resumed: new Set<string>() };
+  const edges = await tx.select().from(lotTaskDependencies).where(and(
+    eq(lotTaskDependencies.organizationId, lot.organizationId), eq(lotTaskDependencies.lotId, lot.id),
+  ));
+  const inactiveDossierTaskIds = new Set(tasks.filter((task) => dossier.satisfied.has(task.id) ||
+    (task.scheduleState === "satisfied_by_dossier" && !dossier.resumed.has(task.id))).map((task) => task.id));
   const prerequisites = new Map<string, string[]>();
   for (const { taskId, prerequisiteId } of edges) {
+    if (inactiveDossierTaskIds.has(taskId) || inactiveDossierTaskIds.has(prerequisiteId)) continue;
     const entry = prerequisites.get(taskId) ?? [];
     entry.push(prerequisiteId);
     prerequisites.set(taskId, entry);
@@ -35,19 +44,23 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
     durationBasis: task.durationBasis, prerequisites: prerequisites.get(task.id) ?? [],
   }));
   const current = new Map(tasks.map((task) => [task.id, task]));
-  const changed: string[] = [];
-  for (const { key, officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState } of
+  for (const { key, officialDeadlineAt, internalDeadlineAt, plannedStartAt: proposedStart, scheduleState: proposedState } of
     scheduleTasks(rules, lot, calendar, now)) {
     const task = current.get(key)!;
-    if (!isPending(task) || task.scheduleState === "satisfied_by_dossier") continue;
-    if (task.officialDeadlineAt?.getTime() === officialDeadlineAt?.getTime() &&
+    if (!isPending(task) || (inactiveDossierTaskIds.has(key) && !dossier.satisfied.has(key))) continue;
+    const plannedStartAt = dossier.satisfied.has(key) ? null : proposedStart;
+    const scheduleState = dossier.satisfied.has(key) ? "satisfied_by_dossier" : proposedState;
+    const datesUnchanged = task.officialDeadlineAt?.getTime() === officialDeadlineAt?.getTime() &&
       task.internalDeadlineAt?.getTime() === internalDeadlineAt?.getTime() &&
-      task.plannedStartAt?.getTime() === plannedStartAt?.getTime()) continue;
+      task.plannedStartAt?.getTime() === plannedStartAt?.getTime();
+    const dossierStateChanged = task.scheduleState !== scheduleState &&
+      (dossier.resumed.has(key) || dossier.satisfied.has(key));
+    if (datesUnchanged && !dossierStateChanged) continue;
     await tx.update(lotTasks).set({ officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState })
       .where(and(lotFilter, eq(lotTasks.id, key)));
-    changed.push(key);
+    dossier.changed.add(key);
   }
-  return changed.sort();
+  return [...dossier.changed].sort();
 }
 
 export function isPending(task: { status: (typeof lotTasks.$inferSelect)["status"] }) {

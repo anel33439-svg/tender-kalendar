@@ -1,6 +1,14 @@
+import { PGlite } from "@electric-sql/pglite";
 import { and, eq, sql } from "drizzle-orm";
+import { readMigrationFiles } from "drizzle-orm/migrator";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { PgliteSession } from "drizzle-orm/pglite/session";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { lotStatusHistory, organizationMembers, organizations, sourceSnapshots, users } from "../../db/schema";
+import { eisSourceChecks, lotStatusHistory, organizationMembers, organizations, sourceSnapshots, tenderLots, tenderNotices, users } from "../../db/schema";
+import { normalizeSnapshot } from "../../domain/sources/diff";
 import { createTestDb } from "../helpers/db";
 import auction from "../fixtures/eis/44-auction.json";
 
@@ -149,4 +157,132 @@ describe("EIS snapshots and official deadlines", () => {
     })).rejects.toMatchObject({ code: "invalid_input" });
     expect((await scope().getSourceState(notice.id)).snapshot?.providerSnapshotId).toBe("initial");
   });
+
+  it("cannot roll back a newer applied deadline with an unseen revision and the same provider timestamp", async () => {
+    const { notice, snapshot } = await importNotice("1000000000000000006");
+    const updatedAt = "2026-08-18T08:00:00Z";
+    const newer = { id: "applied", notice: { ...snapshot.notice, updatedAt, changeMarker: "applied",
+      lots: [{ ...snapshot.notice.lots[0], submissionAt: "2026-08-31T08:00:00Z" }] } };
+    await scope().applySourceChanges({ noticeId: notice.id, snapshot: newer, detectedAt: checkedAt });
+    const delayed = { id: "delayed", notice: { ...snapshot.notice, updatedAt, changeMarker: "delayed" } };
+    expect(await scope().applySourceChanges({ noticeId: notice.id, snapshot: delayed,
+      detectedAt: new Date("2026-08-20T08:00:00Z") })).toMatchObject({ disposition: "stale", changes: [] });
+    expect(await scope().getSourceState(notice.id)).toMatchObject({
+      snapshot: { providerSnapshotId: "applied" }, lots: [{ sourceSubmissionAt: new Date("2026-08-31T08:00:00Z") }],
+    });
+  });
+
+  it("releases the display number of a removed lot without losing its participation history", async () => {
+    const { notice, snapshot } = await importNotice("1000000000000000007");
+    const [original] = (await scope().getSourceState(notice.id)).lots;
+    await scope().transitionLot(original.id, { to: "assessment", occurredAt: now });
+    const replacement = { id: "replacement", notice: { ...snapshot.notice, updatedAt: checkedAt.toISOString(),
+      lots: [{ ...snapshot.notice.lots[0], sourceLotId: "new-lot" }] } };
+    const result = await scope().applySourceChanges({ noticeId: notice.id, snapshot: replacement, detectedAt: checkedAt });
+    const state = await scope().getSourceState(notice.id);
+    expect(state.lots).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: original.id, sourceLotId: "lot-1", lotNumber: "1", status: "assessment", sourceListed: false }),
+      expect.objectContaining({ sourceLotId: "new-lot", lotNumber: "1", status: "found", sourceListed: true }),
+    ]));
+    const next = state.lots.find((lot) => lot.sourceLotId === "new-lot");
+    expect(next?.id).not.toBe(original.id);
+    expect(result.changes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "lotPresent", lotId: original.id, oldValue: true, newValue: false }),
+      expect.objectContaining({ field: "lotPresent", lotId: next?.id, oldValue: false, newValue: true }),
+    ]));
+    expect(await testDb.privilegedDb.select().from(lotStatusHistory).where(eq(lotStatusHistory.lotId, original.id)))
+      .toEqual([expect.objectContaining({ toStatus: "assessment" })]);
+  });
+
+  it.each([false, true])("restores a tax task when a deadline extension invalidates a reusable certificate (prior task: %s)",
+    async (priorTask) => {
+      const { notice, snapshot } = await importNotice(priorTask ? "1000000000000000009" : "1000000000000000008");
+      const [lot] = (await scope().getSourceState(notice.id)).lots;
+      const initialNow = new Date("2026-08-24T08:00:00Z");
+      let existingId: string | undefined;
+      if (priorTask) {
+        const { warnings } = await scope().generateFeasibilityCheck(lot.id, initialNow);
+        existingId = warnings.find((task) => task.key === "tax_certificate")!.id;
+        await scope().updatePlanTask(lot.id, existingId, { comment: "Acquisition started", status: "in_progress" });
+      }
+      const certificate = await scope().upsertDossierDocument({
+        type: "tax_clearance", title: "Tax clearance", externalUrl: "https://disk.yandex.ru/d/test", expiresOn: "2026-08-28",
+      });
+      try {
+        for (const to of ["assessment", "awaiting_decision", "participating"] as const) {
+          await scope().transitionLot(lot.id, { to, occurredAt: initialNow });
+        }
+        const template = (await scope().listProcedureTemplates()).find((item) => item.procedure === "electronic_auction")!;
+        const plan = await scope().generateParticipationPlan(lot.id, template.id, initialNow);
+        const initialTask = plan.tasks.find((task) => task.key === "tax_certificate");
+        if (priorTask) expect(initialTask).toMatchObject({ id: existingId, scheduleState: "satisfied_by_dossier" });
+        else expect(initialTask).toBeUndefined();
+        const detectedAt = new Date("2026-08-27T08:00:00Z");
+        const extended = { id: "extended", notice: { ...snapshot.notice, updatedAt: detectedAt.toISOString(),
+          lots: [{ ...snapshot.notice.lots[0], submissionAt: "2026-09-02T08:00:00Z" }] } };
+        const applied = await scope().applySourceChanges({ noticeId: notice.id, snapshot: extended, detectedAt });
+        const tasks = (await scope().getParticipationPlan(lot.id))!.tasks.filter((task) => task.key === "tax_certificate");
+        expect(tasks).toEqual([expect.objectContaining({
+          ...(priorTask ? { id: existingId, comment: "Acquisition started", status: "in_progress" } : { status: "not_started" }),
+          phase: "participation", officialDeadlineAt: new Date("2026-09-02T08:00:00Z"),
+          plannedStartAt: new Date("2026-08-19T08:00:00Z"), scheduleState: "critical_insufficient_time",
+        })]);
+        expect(applied.changes).toContainEqual(expect.objectContaining({
+          field: "submissionAt", affectedTaskIds: expect.arrayContaining([tasks[0].id]),
+        }));
+      } finally {
+        await scope().upsertDossierDocument({ id: certificate.id, type: "tax_clearance", title: certificate.title, externalUrl: null });
+      }
+    });
+
+  it("rejects signed or fragment-bearing source URLs before persisting any metadata", async () => {
+    const { notice, snapshot } = await importNotice("1000000000000000090");
+    const signed = { id: "signed", notice: { ...snapshot.notice, updatedAt: checkedAt.toISOString(),
+      lots: [{ ...snapshot.notice.lots[0],
+        documentLinks: ["https://docs.example.test/tender?X-Amz-Signature=synthetic-signed-secret"],
+      }],
+    } };
+    const fragment = { id: "fragment", notice: { ...snapshot.notice, updatedAt: checkedAt.toISOString(),
+      platformUrl: "https://platform.example.test/item#access_token=synthetic-secret",
+    } };
+    for (const next of [signed, fragment]) {
+      await expect(scope().applySourceChanges({ noticeId: notice.id, snapshot: next, detectedAt: checkedAt }))
+        .rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect(await testDb.privilegedDb.select().from(sourceSnapshots)
+      .where(eq(sourceSnapshots.noticeId, notice.id))).toHaveLength(1);
+    expect(await scope().listSourceChanges(notice.id)).toEqual([]);
+  });
+});
+
+it("reconciles previously removed lot numbers when migrating a database from 0007", async () => {
+  const client = new PGlite();
+  const db = drizzle(client);
+  try {
+    const config = { migrationsFolder: fileURLToPath(new URL("../../db/migrations", import.meta.url)) };
+    const dialect = new PgDialect();
+    await dialect.migrate(readMigrationFiles(config).slice(0, 8),
+      new PgliteSession<Record<string, never>, Record<string, never>>(client, dialect, undefined), config);
+    await db.insert(organizations).values({ id: org, name: "Legacy company", timezone: "Europe/Moscow" });
+    const [notice] = await db.insert(tenderNotices).values({ organizationId: org, source: "eis",
+      sourceReference: auction.notice.registryNumber, title: auction.notice.title, law: "44_fz",
+      procedure: "electronic_auction" }).returning();
+    await db.execute(sql`insert into tender_lots (organization_id, notice_id, lot_number, source_lot_id, title, status)
+      values (${org}, ${notice.id}, '1', 'lot-1', 'Removed', 'assessment'),
+      (${org}, ${notice.id}, '2', 'lot-2', 'Current', 'found')`);
+    const payload = normalizeSnapshot({ ...auction, notice: { ...auction.notice,
+      lots: [{ ...auction.notice.lots[0], sourceLotId: "lot-2", lotNumber: "2" }],
+    } });
+    const [snapshot] = await db.insert(sourceSnapshots).values({ organizationId: org, noticeId: notice.id,
+      contentHash: "test-hash", payload, providerSnapshotId: payload.id, detectedAt: now }).returning();
+    await db.insert(eisSourceChecks).values({ organizationId: org, noticeId: notice.id, currentSnapshotId: snapshot.id,
+      lastAttemptedAt: now, lastSuccessfulAt: now });
+    await migrate(db, config);
+    expect(await db.select().from(tenderLots)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lotNumber: "1", sourceLotId: "lot-1", sourceListed: false, status: "assessment" }),
+      expect.objectContaining({ lotNumber: "2", sourceLotId: "lot-2", sourceListed: true, status: "found" }),
+    ]));
+  } finally {
+    await client.close();
+  }
 });

@@ -225,7 +225,9 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         return readPlan(tx, existing);
       }
       const template = await matchingTemplate(tx, lot, templateId);
-      const [plan] = await tx.insert(lotParticipationPlans).values({ organizationId, lotId, templateId }).returning();
+      const [plan] = await tx.insert(lotParticipationPlans).values({
+        organizationId, lotId, templateId, taskRules: template.tasks,
+      }).returning();
       const preliminary = await tx.select().from(lotTasks).where(and(
         tasksFilter(lotId), eq(lotTasks.phase, "preliminary"),
       ));

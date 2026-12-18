@@ -85,4 +85,24 @@ describe("EIS source contracts", () => {
     expect(result.rows[5]).toMatchObject({ error: "not_found" });
     expect(JSON.stringify(result)).not.toMatch(/test-secret|Ventilation|approved.example/);
   });
+
+  it("requires an observable revision with stable lot identity for all six probe combinations", async () => {
+    const config = { EIS_PROBE_REGISTRY_NUMBERS: cases.map(([item]) => item.notice.registryNumber).join(","),
+      EIS_PROBE_APPROVED: "true", EIS_PROBE_ENDPOINT: "https://approved.example.test/feed", EIS_PROBE_TOKEN: "test-secret" };
+    const current = createFixtureSource(cases.map(([item]) => item));
+    expect(await probeEisSource(config, () => current)).toMatchObject({ decision: "NO-GO", reason: "incomplete_coverage" });
+    const revised = (unstable = false) => ({
+      fetchNotice: current.fetchNotice,
+      async fetchChanges(id: string, since: Date) {
+        const snapshot = await current.fetchChanges(id, since);
+        return normalizeSnapshot({ ...snapshot, notice: { ...snapshot.notice,
+          updatedAt: "2026-08-03T08:00:00Z", changeMarker: "revision-2",
+          lots: snapshot.notice.lots.map((lot) => ({ ...lot, submissionAt: "2026-08-29T08:00:00Z",
+            sourceLotId: unstable ? "different-identity" : lot.sourceLotId })),
+        } });
+      },
+    });
+    expect(await probeEisSource(config, () => revised(true))).toMatchObject({ decision: "NO-GO" });
+    expect(await probeEisSource(config, () => revised())).toMatchObject({ decision: "GO", reason: "coverage_verified" });
+  });
 });

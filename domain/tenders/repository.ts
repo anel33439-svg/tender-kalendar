@@ -110,9 +110,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
       if (notice.source === "manual" && sourceDateKeys.some((key) => data[key] != null)) {
         throw new TenderWorkflowError("invalid_input");
       }
-      const [lot] = await tx.insert(tenderLots).values({ ...data, organizationId }).onConflictDoNothing({
-        target: [tenderLots.organizationId, tenderLots.noticeId, tenderLots.lotNumber],
-      }).returning();
+      const [lot] = await tx.insert(tenderLots).values({ ...data, organizationId }).onConflictDoNothing().returning();
       if (!lot) throw new TenderWorkflowError("conflict");
       return lot;
     });

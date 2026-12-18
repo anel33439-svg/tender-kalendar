@@ -30,6 +30,7 @@ export const lotParticipationPlans = pgTable("lot_participation_plans", {
   organizationId: uuid("organization_id").notNull().references(() => organizations.id),
   lotId: uuid("lot_id").notNull(),
   templateId: uuid("template_id").notNull(),
+  taskRules: jsonb("task_rules").$type<TaskRule[]>(),
   checklistConfirmedAt: instant("checklist_confirmed_at"),
 }, (table) => [
   unique("lot_participation_plans_organization_lot_uq").on(table.organizationId, table.lotId),
