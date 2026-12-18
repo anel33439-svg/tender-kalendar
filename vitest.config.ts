@@ -21,6 +21,7 @@ export default defineConfig({
         test: {
           name: "integration",
           include: ["tests/integration/**/*.{test,spec}.{ts,tsx}"],
+          server: { deps: { inline: ["next-auth"] } },
         },
       },
     ],

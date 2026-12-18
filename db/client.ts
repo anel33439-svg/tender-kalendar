@@ -4,9 +4,10 @@ import { z } from "zod";
 import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
 import type { CalendarDayInput } from "../domain/calendar/types";
 import { createPrivilegedDb } from "./privileged";
+import { pilot } from "./pilot";
 import * as schema from "./schema";
 import {
-  auditAction, auditLog, auditObjectType, businessCalendarDays, organizationMembers, organizations,
+  auditAction, auditLog, auditObjectType, businessCalendarDays, organizationMembers, organizations, users,
 } from "./schema";
 import type { AuditEventInput, OrganizationMembership } from "./schema";
 
@@ -30,6 +31,16 @@ const calendarDayFields = {
   source: businessCalendarDays.source,
   verifiedAt: businessCalendarDays.verifiedAt,
 };
+const membershipFields = {
+  organizationId: organizationMembers.organizationId,
+  userId: organizationMembers.userId,
+  role: organizationMembers.role,
+};
+const yandexIdentity = z.object({
+  subject: z.string().regex(/^\d{1,32}$/),
+  email: z.string().trim().toLowerCase().pipe(z.email()),
+  displayName: z.string().trim().min(1).max(160).nullable(),
+});
 
 export class OrganizationScopeError extends Error {
   constructor() {
@@ -45,17 +56,20 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
     connection: Pick<typeof db, "select">,
     userId: string,
     organizationId: string,
-    lock?: "key share",
+    lock = false,
   ): Promise<OrganizationMembership> {
     if (!uuid.safeParse(userId).success || !uuid.safeParse(organizationId).success) {
       throw new OrganizationScopeError();
     }
 
-    const query = connection.select().from(organizationMembers).where(and(
-      eq(organizationMembers.userId, userId),
-      eq(organizationMembers.organizationId, organizationId),
-    ));
-    const [membership] = await (lock ? query.for(lock) : query);
+    const query = connection.select(membershipFields).from(organizationMembers)
+      .innerJoin(users, eq(users.id, organizationMembers.userId)).where(and(
+        eq(organizationMembers.userId, userId),
+        eq(organizationMembers.organizationId, organizationId),
+        eq(users.active, true),
+      ));
+    // Share locks also block disabling the user while an authorized write is in progress.
+    const [membership] = await (lock ? query.for("share") : query);
     if (!membership) throw new OrganizationScopeError();
     return membership;
   }
@@ -67,13 +81,45 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
     return requireMembership(db, userId, organizationId);
   }
 
+  async function resolvePilotIdentity(
+    identity: z.input<typeof yandexIdentity>,
+    saveDisplayName = false,
+  ): Promise<OrganizationMembership | null> {
+    const parsed = yandexIdentity.safeParse(identity);
+    if (!parsed.success) return null;
+    const { subject, email, displayName } = parsed.data;
+
+    function selectInvitation(connection: Pick<typeof db, "select">) {
+      return connection.select(membershipFields).from(organizationMembers)
+        .innerJoin(users, eq(users.id, organizationMembers.userId)).where(and(
+          eq(organizationMembers.organizationId, pilot.organizationId),
+          eq(organizationMembers.userId, pilot.specialistId),
+          eq(organizationMembers.role, "specialist"),
+          eq(users.yandexSubject, subject),
+          eq(users.workingEmail, email),
+          eq(users.active, true),
+        ));
+    }
+
+    if (!saveDisplayName || displayName === null) {
+      const [membership] = await selectInvitation(db);
+      return membership ?? null;
+    }
+    return db.transaction(async (tx) => {
+      const [membership] = await selectInvitation(tx).for("update");
+      if (!membership) return null;
+      await tx.update(users).set({ displayName }).where(eq(users.id, membership.userId));
+      return membership;
+    });
+  }
+
   async function writeAuditEvent(input: AuditEventInput): Promise<void> {
     const payload = auditPayload.safeParse(input);
     if (!payload.success) throw new Error("Invalid audit event");
     const { organizationId, userId } = input;
 
     await db.transaction(async (tx) => {
-      await requireMembership(tx, userId, organizationId, "key share");
+      await requireMembership(tx, userId, organizationId, true);
       await tx.insert(auditLog).values({ organizationId, userId, ...payload.data });
     });
   }
@@ -89,7 +135,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
     async function getOrganization() {
       return db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, "key share");
+        await requireMembership(tx, userId, organizationId, true);
         const [organization] = await tx.select().from(organizations).where(organizationFilter);
         return organization;
       });
@@ -97,7 +143,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
     async function renameOrganization(name: string): Promise<void> {
       await db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, "key share");
+        await requireMembership(tx, userId, organizationId, true);
         await tx.update(organizations).set({ name }).where(organizationFilter);
         await tx.insert(auditLog).values({
           organizationId,
@@ -111,7 +157,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
     async function importCalendarDays(rows: readonly CalendarDayInput[]): Promise<void> {
       await db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, "key share");
+        await requireMembership(tx, userId, organizationId, true);
         if (rows.length === 0) return;
 
         const dates = new Set<string>();
@@ -137,14 +183,14 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
 
     async function listCalendarDays(): Promise<CalendarDayInput[]> {
       return db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, "key share");
+        await requireMembership(tx, userId, organizationId, true);
         return selectCalendarDays(tx);
       });
     }
 
     async function loadBusinessCalendar(): Promise<BusinessCalendar> {
       return db.transaction(async (tx) => {
-        await requireMembership(tx, userId, organizationId, "key share");
+        await requireMembership(tx, userId, organizationId, true);
         const [organization] = await tx.select({ timezone: organizations.timezone })
           .from(organizations).where(organizationFilter);
         return new BusinessCalendar(organization.timezone, await selectCalendarDays(tx));
@@ -154,7 +200,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
     return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar };
   }
 
-  return { requireOrganizationScope, writeAuditEvent, forOrganization };
+  return { requireOrganizationScope, resolvePilotIdentity, writeAuditEvent, forOrganization };
 }
 
 export function createDb(databaseUrl: string) {
