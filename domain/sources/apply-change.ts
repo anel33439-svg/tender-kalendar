@@ -9,7 +9,7 @@ import type { PlanConnection } from "../tenders/plan-repository";
 import type { TenderLot } from "../tenders/types";
 import { canTransitionLot, resolveLotTransition, TenderWorkflowError } from "../tenders/workflow";
 import { recordLotTransition } from "../tenders/workflow-store";
-import { diffSnapshots, normalizeSnapshot, snapshotHash } from "./diff";
+import { cleanSnapshotLinks, diffSnapshots, normalizeSnapshot, snapshotHash } from "./diff";
 import { isPending, rescheduleTasks } from "./reschedule";
 import { lotDateFields, sourceErrorCodes } from "./types";
 import type { SourceChange, SourceErrorCode, SourceLot } from "./types";
@@ -159,16 +159,19 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
       const contentHash = snapshotHash(snapshot);
       const [replay] = await tx.select().from(sourceSnapshots).where(and(snapshotsFilter(noticeId),
         eq(sourceSnapshots.providerSnapshotId, snapshot.id)));
-      if (replay && replay.contentHash !== contentHash) throw new TenderWorkflowError("conflict");
+      const normalizedHash = (stored: typeof sourceSnapshots.$inferSelect) =>
+        stored.contentHash ?? snapshotHash(cleanSnapshotLinks(stored.payload));
+      if (replay && normalizedHash(replay) !== contentHash) throw new TenderWorkflowError("conflict");
       const [saved] = replay ? [replay] : await tx.insert(sourceSnapshots).values({
         organizationId, noticeId, providerSnapshotId: snapshot.id, contentHash, payload: snapshot, detectedAt,
       }).returning();
-      if (current && contentHash !== current.contentHash &&
+      const currentHash = current ? normalizedHash(current) : undefined;
+      if (current && contentHash !== currentHash &&
         (next.updatedAt <= current.payload.notice.updatedAt || replay)) {
         await writeCheck(tx, noticeId, stored, detectedAt, { error: "invalid_payload" });
         return { disposition: "stale", snapshotId: saved.id, changes: [] };
       }
-      if (replay || current?.contentHash === contentHash) {
+      if (replay || currentHash === contentHash) {
         await writeCheck(tx, noticeId, stored, detectedAt, { snapshotId: current?.id ?? saved.id });
         return { disposition: replay ? "replayed" : "applied", snapshotId: saved.id, changes: [] };
       }

@@ -11,6 +11,35 @@ import type { TenderLot } from "../tenders/types";
 const preliminaryStatuses = ["found", "assessment", "awaiting_decision"];
 const preparationStatuses = ["participating", "preparation", "ready"];
 
+type Dependency = typeof lotTaskDependencies.$inferInsert;
+
+function withoutCycles(existing: Dependency[], candidates: Dependency[]): Dependency[] {
+  const outgoing = new Map<string, Set<string>>();
+  function add({ prerequisiteId, taskId }: Dependency) {
+    const successors = outgoing.get(prerequisiteId) ?? new Set<string>();
+    successors.add(taskId);
+    outgoing.set(prerequisiteId, successors);
+  }
+  function reaches(start: string, end: string) {
+    const visited = new Set<string>();
+    const todo = [start];
+    while (todo.length) {
+      const task = todo.pop()!;
+      if (task === end) return true;
+      if (visited.has(task)) continue;
+      visited.add(task);
+      todo.push(...outgoing.get(task) ?? []);
+    }
+    return false;
+  }
+  existing.forEach(add);
+  return candidates.filter((edge) => {
+    if (outgoing.get(edge.prerequisiteId)?.has(edge.taskId) || reaches(edge.taskId, edge.prerequisiteId)) return false;
+    add(edge);
+    return true;
+  });
+}
+
 export async function refreshDossierSchedule<Driver extends PgQueryResultHKT>(
   tx: PlanConnection<Driver>, lot: TenderLot, tasks: LotTask[], calendar: BusinessCalendar, now: Date,
   procedure: (typeof procedureTemplates.$inferSelect)["procedure"],
@@ -68,13 +97,20 @@ export async function refreshDossierSchedule<Driver extends PgQueryResultHKT>(
 
   if (plan && resumed.size) {
     // Plan generation omitted edges touching a dossier-satisfied acquisition.
-    const edges = rules.flatMap((rule) => rule.prerequisites.flatMap((key) => {
+    const candidates = rules.flatMap((rule) => rule.prerequisites.flatMap((key) => {
       const task = byKey.get(rule.key);
       const prerequisite = byKey.get(key);
       if (!task || !prerequisite || (!resumed.has(task.id) && !resumed.has(prerequisite.id))) return [];
       return [{ organizationId, lotId, taskId: task.id, prerequisiteId: prerequisite.id }];
     }));
-    if (edges.length) await tx.insert(lotTaskDependencies).values(edges).onConflictDoNothing();
+    if (candidates.length) {
+      const existing = await tx.select().from(lotTaskDependencies).where(and(
+        eq(lotTaskDependencies.organizationId, organizationId), eq(lotTaskDependencies.lotId, lotId),
+      ));
+      // For legacy plans, the saved template can be newer than their persisted graph.
+      const edges = withoutCycles(existing, candidates);
+      if (edges.length) await tx.insert(lotTaskDependencies).values(edges).onConflictDoNothing();
+    }
   }
   return { changed, satisfied, resumed };
 }

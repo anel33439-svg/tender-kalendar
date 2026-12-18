@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { EisSourceError, lotChangeFields, noticeChangeFields, sourceSnapshotSchema } from "./types";
+import { EisSourceError, lotChangeFields, noticeChangeFields, sourceSnapshotSchema, sourceUrlSchema } from "./types";
 import type { SourceChange, SourceChangeValue, SourceSnapshot } from "./types";
 
 function canonicalJson(value: unknown): string {
@@ -22,7 +22,38 @@ export function normalizeSnapshot(value: unknown): SourceSnapshot {
   return parsed.data;
 }
 
-export function diffSnapshots(previous: SourceSnapshot, next: SourceSnapshot): SourceChange[] {
+function publicLink(link: string | null, fallback = false): string | null {
+  if (!link) return null;
+  const parsed = sourceUrlSchema.safeParse(link);
+  if (parsed.success) return parsed.data;
+  if (fallback) {
+    const withoutFragment = sourceUrlSchema.safeParse(link.split("#", 1)[0]);
+    if (withoutFragment.success) return withoutFragment.data;
+    const base = sourceUrlSchema.safeParse(link.split(/[?#]/, 1)[0]);
+    if (base.success) return base.data;
+  }
+  return null;
+}
+
+function publicLinks(links: string[]): string[] {
+  return [...new Set(links.map((link) => publicLink(link)).filter((link) => link !== null))].sort();
+}
+
+/** Draft versions could retain more URL metadata than the current source contract. */
+export function cleanSnapshotLinks(snapshot: SourceSnapshot): SourceSnapshot {
+  const { notice } = snapshot;
+  const sourceUrl = publicLink(notice.sourceUrl, true);
+  if (!sourceUrl) throw new EisSourceError("invalid_payload");
+  return { ...snapshot, notice: {
+    ...notice, sourceUrl, platformUrl: publicLink(notice.platformUrl, true),
+    documentLinks: publicLinks(notice.documentLinks),
+    lots: notice.lots.map((lot) => ({ ...lot, documentLinks: publicLinks(lot.documentLinks) })),
+  } };
+}
+
+export function diffSnapshots(previousInput: SourceSnapshot, nextInput: SourceSnapshot): SourceChange[] {
+  const previous = cleanSnapshotLinks(previousInput);
+  const next = cleanSnapshotLinks(nextInput);
   if (previous.notice.sourceId !== next.notice.sourceId || previous.notice.registryNumber !== next.notice.registryNumber) {
     throw new EisSourceError("invalid_payload");
   }

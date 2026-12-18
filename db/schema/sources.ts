@@ -14,7 +14,7 @@ export const sourceSnapshots = pgTable("source_snapshots", {
   organizationId: uuid("organization_id").notNull().references(() => organizations.id),
   noticeId: uuid("notice_id").notNull(),
   providerSnapshotId: varchar("provider_snapshot_id", { length: 128 }).notNull(),
-  contentHash: varchar("content_hash", { length: 64 }).notNull(),
+  contentHash: varchar("content_hash", { length: 64 }),
   payload: jsonb("payload").$type<SourceSnapshot>().notNull(),
   detectedAt: instant("detected_at").notNull(),
 }, (table) => [
