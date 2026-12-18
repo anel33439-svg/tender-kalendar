@@ -193,4 +193,32 @@ describe("single-specialist OAuth", () => {
     const session = await handlers.GET(request("/api/auth/session", { headers: { cookie } }));
     expect(await session.json()).toBeNull();
   });
+
+  it.each(["membership", "account"] as const)(
+    "keeps issued sessions and new sign-ins denied after seeding a revoked pilot (%s removal)",
+    async (removal) => {
+      const isolated = await createTestDb();
+      const pilotEnv = { ORGANIZATION_TIMEZONE: "Europe/Moscow", ...invitation };
+      try {
+        await seedPilot(isolated.privilegedDb, pilotEnv);
+        const isolatedHandlers = createHandlers(isolated.db);
+        const cookie = getSessionCookie(await completeLogin(isolatedHandlers))!.split(";", 1)[0];
+        if (removal === "membership") {
+          await isolated.privilegedDb.delete(organizationMembers).where(eq(organizationMembers.userId, pilotUserId));
+        } else {
+          await isolated.privilegedDb.delete(users).where(eq(users.id, pilotUserId));
+        }
+        await seedPilot(isolated.privilegedDb, pilotEnv);
+
+        const session = await isolatedHandlers.GET(request("/api/auth/session", { headers: { cookie } }));
+        expect.soft(await session.json()).toBeNull();
+
+        const freshLogin = await completeLogin(isolatedHandlers);
+        expect.soft(Boolean(getSessionCookie(freshLogin))).toBe(false);
+        expect(new URL(freshLogin.headers.get("location")!).searchParams.get("error")).toBe("AccessDenied");
+      } finally {
+        await isolated.close();
+      }
+    },
+  );
 });
