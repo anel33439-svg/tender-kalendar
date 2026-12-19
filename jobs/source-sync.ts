@@ -121,5 +121,21 @@ export function createSourceJobs<Driver extends PgQueryResultHKT>(
     });
   }
 
-  return { organizationId, active, sync, sweep, heartbeat, pending, markQueued, acknowledgeDelivery };
+  async function health(now: Date) {
+    const [heartbeat] = await withMembership(tx => tx.select({lastSeenAt: workerHealth.lastSeenAt})
+      .from(workerHealth).where(eq(workerHealth.organizationId, organizationId)));
+    let monitored = 0;
+    let stale = false;
+    for (const {noticeId} of await list()) {
+      const state = await source.getSourceState(noticeId);
+      if (!state.monitoringActive) continue;
+      monitored++;
+      const age = state.lastSuccessfulAt ? +now - +state.lastSuccessfulAt : Infinity;
+      if (age < 0 || age > 6 * 3600000 || state.consecutiveFailures >= 2) stale = true;
+    }
+    return {lastSeenAt: heartbeat?.lastSeenAt ?? null,
+      sourceFreshness: !monitored ? 'not_monitored' as const : stale ? 'stale' as const : 'fresh' as const};
+  }
+
+  return { organizationId, health, active, sync, sweep, heartbeat, pending, markQueued, acknowledgeDelivery };
 }
