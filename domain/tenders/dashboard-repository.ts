@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { lotRequiredDocuments, dossierDocuments } from "../../db/schema/documents";
+import { auditLog } from "../../db/schema/audit";
 import { sourceChanges } from "../../db/schema/sources";
 import { lotParticipationPlans, lotTasks } from "../../db/schema/tasks";
 import { lotDecisions, lotStatusHistory, tenderLots, tenderNotices } from "../../db/schema/tenders";
@@ -8,7 +9,7 @@ import type { PlanConnection } from "./plan-repository";
 import { TenderWorkflowError } from "./workflow";
 
 export function createDashboardRepository<Driver extends PgQueryResultHKT>(
-  organizationId: string,
+  organizationId: string, userId: string,
   withMembership: <Result>(operation: (tx: PlanConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
   function getDashboardData() {
@@ -53,10 +54,11 @@ export function createDashboardRepository<Driver extends PgQueryResultHKT>(
 
   function reviewSourceChange(changeId: string) {
     return withMembership(async (tx) => {
-      const [change] = await tx.update(sourceChanges).set({ reviewState: "reviewed" })
-        .where(and(eq(sourceChanges.organizationId, organizationId), eq(sourceChanges.id, changeId)))
+      const [change] = await tx.update(sourceChanges).set({ reviewState: "reviewed", reviewedAt: new Date() })
+        .where(and(eq(sourceChanges.organizationId, organizationId), eq(sourceChanges.id, changeId), eq(sourceChanges.reviewState, "review_required")))
         .returning({ id: sourceChanges.id });
       if (!change) throw new TenderWorkflowError("not_found");
+      await tx.insert(auditLog).values({ organizationId, userId, action: "source.review", objectType: "source_change", objectId: change.id });
     });
   }
 

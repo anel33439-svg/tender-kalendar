@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, foreignKey, integer, jsonb, pgEnum, pgTable, timestamp, unique, uuid, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, integer, jsonb, pgEnum, pgTable, timestamp, unique, uuid, varchar } from "drizzle-orm/pg-core";
 import { durationBases, durationUnits, executorRoles, scheduleStates, taskAnchors, taskStatuses } from "../../domain/documents/templates";
 import type { DocumentRule, TaskRule } from "../../domain/documents/templates";
 import { organizations } from "./organizations";
@@ -31,6 +31,7 @@ export const lotParticipationPlans = pgTable("lot_participation_plans", {
   lotId: uuid("lot_id").notNull(),
   templateId: uuid("template_id").notNull(),
   taskRules: jsonb("task_rules").$type<TaskRule[]>(),
+  packageReadyAt: instant("package_ready_at"),
   checklistConfirmedAt: instant("checklist_confirmed_at"),
 }, (table) => [
   unique("lot_participation_plans_organization_lot_uq").on(table.organizationId, table.lotId),
@@ -57,6 +58,9 @@ export const lotTasks = pgTable("lot_tasks", {
   officialDeadlineAt: instant("official_deadline_at"),
   internalDeadlineAt: instant("internal_deadline_at"),
   manualDeadlineAt: instant("manual_deadline_at"),
+  createdAt: instant("created_at"),
+  initiallyCritical: boolean("initially_critical"),
+  completedAt: instant("completed_at"),
   plannedStartAt: instant("planned_start_at"),
   durationUnit: durationUnit("duration_unit"),
   durationAmount: integer("duration_amount"),

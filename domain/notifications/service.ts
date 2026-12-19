@@ -51,16 +51,16 @@ export function sourceContext(data: Data, event: typeof sourceEvents.$inferSelec
       change ? sourceFieldLabels[change.field] : "Изменение ЕИС" };
 }
 
-export function reminderContexts(data: Data, zone: string, now: Date) {
+export function reminderContexts(data: Data, zone: string, now: Date, settings = { approachingHours: 24, directorDays: 7 }) {
   const result = new Map<string, Context>();
-  const near = +now + 86400000;
+  const near = +now + settings.approachingHours * 3600000;
   for (const row of data.lots) {
     const { lot } = row;
     if (!activeLot(lot)) continue;
     const base = context(row);
     const deadline = submissionDeadline(lot);
     const beforeSubmission = !["submitted", "procedure", "won"].includes(lot.status);
-    if (lot.status === "awaiting_decision" && deadline && +deadline <= +now + 7 * 86400000) {
+    if (lot.status === "awaiting_decision" && deadline && +deadline <= +now + settings.directorDays * 86400000) {
       result.set("decision:" + lot.id + ":" + +deadline, { ...base, action: "Уточнить решение директора",
         role: roles.director, risk: "Без решения сокращается время на подготовку" });
     }
@@ -83,7 +83,7 @@ export function reminderContexts(data: Data, zone: string, now: Date) {
       if (!due && !begin && !critical) continue;
       const reason = task.key === "director_signature" ? "Подпись не подтверждена" :
         task.key.endsWith("_security") ? "Обеспечение не подтверждено" :
-        critical ? "Не хватает времени" : due ? (effective <= now ? "Срок наступил" : "До срока не более суток") : "Пора начать";
+        critical ? "Не хватает времени" : due ? (effective <= now ? "Срок наступил" : "До срока не более " + settings.approachingHours + " ч") : "Пора начать";
       const id = ["task", task.id, due ? "deadline" : "start", start?.getTime(), internal?.getTime(),
         task.officialDeadlineAt?.getTime()].join(":");
       result.set(id, { ...base, action: task.title, risk: reason, role: roles[task.executorRole ?? "specialist"],

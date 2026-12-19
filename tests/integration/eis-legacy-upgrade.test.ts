@@ -68,9 +68,10 @@ it("removes legacy signed URL copies before replay and before recording subseque
     } };
     const stored = await saveBaseline(payload);
     await db.update(schema.tenderNotices).set({ platformUrl: signedPlatform }).where(eq(schema.tenderNotices.id, notice.id));
-    await db.insert(schema.sourceChanges).values({ organizationId, noticeId: notice.id, snapshotId: stored.id,
-      field: "documentLinks", oldValue: [signedDocument], newValue: [publicDocument, signedDocument],
-      fingerprint: "historical", detectedAt: initialCheck, affectedTaskIds: [] });
+    await db.execute(sql`insert into source_changes
+      (organization_id,notice_id,snapshot_id,field,old_value,new_value,fingerprint,detected_at,affected_task_ids)
+      values (${organizationId}, ${notice.id}, ${stored.id}, 'documentLinks', ${JSON.stringify([signedDocument])}::jsonb,
+        ${JSON.stringify([publicDocument, signedDocument])}::jsonb, 'historical', ${initialCheck.toISOString()}, '{}')`);
     await upgrade();
     const repaired = { ...baseline, notice: { ...baseline.notice, documentLinks: [publicDocument],
       lots: [{ ...baseline.notice.lots[0], documentLinks: [] }],
@@ -111,14 +112,12 @@ it("retains historical dependencies when restoring an acquisition from an edited
     }).returning();
     await db.execute(sql`insert into lot_participation_plans (organization_id, lot_id, template_id)
       values (${organizationId}, ${lot.id}, ${template.id})`);
-    const [technical, check] = await db.insert(schema.lotTasks).values([
-      { organizationId, lotId: lot.id, key: "technical_proposal", title: "Prepare", phase: "participation",
-        anchor: "submission", durationBasis: "anchor_offset", durationUnit: "business_days", durationAmount: 7,
-        scheduleState: "normal" },
-      { organizationId, lotId: lot.id, key: "technical_proposal_check", title: "Review", phase: "participation",
-        anchor: "submission", durationBasis: "anchor_offset", durationUnit: "calendar_days", durationAmount: 3,
-        scheduleState: "normal" },
-    ]).returning();
+    const { rows: [technical, check] } = await db.execute<{ id: string }>(sql`insert into lot_tasks
+      (organization_id, lot_id, key, title, phase, anchor, duration_basis, duration_unit, duration_amount, schedule_state)
+      values (${organizationId}, ${lot.id}, 'technical_proposal', 'Prepare', 'participation', 'submission',
+        'anchor_offset', 'business_days', 7, 'normal'),
+        (${organizationId}, ${lot.id}, 'technical_proposal_check', 'Review', 'participation', 'submission',
+        'anchor_offset', 'calendar_days', 3, 'normal') returning id`);
     await db.insert(schema.lotTaskDependencies).values({
       organizationId, lotId: lot.id, taskId: check.id, prerequisiteId: technical.id,
     });
@@ -165,9 +164,10 @@ it("canonicalizes safe legacy query spellings and replays the same revision afte
       lots: [{ ...baseline.notice.lots[0], documentLinks: rawLinks }],
     } };
     const stored = await saveBaseline(payload);
-    await db.insert(schema.sourceChanges).values({ organizationId, noticeId: notice.id, snapshotId: stored.id,
-      field: "documentLinks", oldValue: [], newValue: rawLinks, fingerprint: "public-hrefs", detectedAt: initialCheck,
-      affectedTaskIds: [] });
+    await db.execute(sql`insert into source_changes
+      (organization_id,notice_id,snapshot_id,field,old_value,new_value,fingerprint,detected_at,affected_task_ids)
+      values (${organizationId}, ${notice.id}, ${stored.id}, 'documentLinks', ${JSON.stringify([])}::jsonb,
+        ${JSON.stringify(rawLinks)}::jsonb, 'public-hrefs', ${initialCheck.toISOString()}, '{}')`);
     await upgrade();
 
     const [migrated] = await db.select().from(schema.sourceSnapshots);

@@ -1,10 +1,10 @@
-import { and, eq } from "drizzle-orm";
+import { and, isNull, eq } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type * as schema from "../../db/schema";
 import { auditLog } from "../../db/schema/audit";
 import { lotReadinessOverrides } from "../../db/schema/documents";
-import { lotParticipationPlans } from "../../db/schema/tasks";
+import { lotParticipationPlans, lotTasks } from "../../db/schema/tasks";
 import { lotAssessments, tenderLots, tenderNotices } from "../../db/schema/tenders";
 import type { SpecialistSession } from "../../lib/auth-config";
 import { createSourceOperations } from "../sources/apply-change";
@@ -98,7 +98,7 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
 ) {
   const plans = createPlanRepository<Driver>({ organizationId, userId }, withMembership);
   const sources = createSourceOperations<Driver>({ userId, organizationId }, withMembership);
-  const dashboard = createDashboardRepository<Driver>(organizationId, withMembership);
+  const dashboard = createDashboardRepository<Driver>(organizationId, userId, withMembership);
   function noticeFilter(noticeId: string) {
     return and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, parseInput(id, noticeId)));
   }
@@ -240,6 +240,9 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
             organizationId, userId, action: "readiness.override", objectType: "readiness_override", objectId: override.id,
           });
         }
+        if (ready) await tx.update(lotParticipationPlans).set({ packageReadyAt: new Date() })
+          .where(and(eq(lotParticipationPlans.organizationId, organizationId), eq(lotParticipationPlans.lotId, lotId),
+            isNull(lotParticipationPlans.packageReadyAt)));
         if (ready && permittingException) throw new TenderWorkflowError("invalid_transition");
       }
       const [updated] = await tx.update(tenderLots).set({ status: to, documentReadiness }).where(filter).returning();
@@ -271,6 +274,12 @@ export function createTenderRepository<Driver extends PgQueryResultHKT>(
           .where(and(eq(lotParticipationPlans.organizationId, organizationId), eq(lotParticipationPlans.lotId, lotId)));
         // The Task 5 summary is a fallback for lots created without a plan.
         if (plan) throw new TenderWorkflowError("invalid_input");
+      }
+      if (readiness.bidSecurityStatus) {
+        const confirmed = ["guarantee_issued", "deposit_transferred"].includes(readiness.bidSecurityStatus);
+        await tx.update(lotTasks).set({ completedAt: confirmed ? new Date() : null })
+          .where(and(eq(lotTasks.organizationId, organizationId), eq(lotTasks.lotId, lotId),
+            eq(lotTasks.key, "bid_security"), confirmed ? isNull(lotTasks.completedAt) : undefined));
       }
       const [updated] = await tx.update(tenderLots).set(readiness).where(filter).returning();
       await writeLotAudit(tx, lotId);

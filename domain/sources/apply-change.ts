@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
+import { pilotSettings } from "../../db/schema/organizations";
 import { eisSourceChecks, sourceChanges, sourceSnapshots } from "../../db/schema/sources";
 import { lotTasks } from "../../db/schema/tasks";
 import { tenderLots, tenderNotices } from "../../db/schema/tenders";
@@ -104,9 +105,10 @@ export function createSourceOperations<Driver extends PgQueryResultHKT>(
       await requireNotice(tx, noticeId, false);
       const { stored, current } = await checkState(tx, noticeId);
       const lots = await tx.select().from(tenderLots).where(lotsFilter(noticeId)).orderBy(tenderLots.lotNumber);
+      const [settings] = await tx.select().from(pilotSettings).where(eq(pilotSettings.organizationId, organizationId));
       return {
         snapshot: current ?? null, lots,
-        monitoringActive: !current?.payload.notice.cancelled && (lots.length === 0 || lots.some(
+        monitoringActive: settings?.monitoring !== false && !current?.payload.notice.cancelled && (lots.length === 0 || lots.some(
           (lot) => lot.sourceListed && canTransitionLot(lot.status, "cancelled"))),
         lastAttemptedAt: stored?.lastAttemptedAt ?? null, lastSuccessfulAt: stored?.lastSuccessfulAt ?? null,
         consecutiveFailures: stored?.consecutiveFailures ?? 0, lastErrorCode: stored?.lastErrorCode ?? null,

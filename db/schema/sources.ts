@@ -53,6 +53,7 @@ export const sourceChanges = pgTable("source_changes", {
   newValue: jsonb("new_value").$type<SourceChangeValue>(),
   detectedAt: instant("detected_at").notNull(),
   affectedTaskIds: uuid("affected_task_ids").array().notNull(),
+  reviewedAt: instant("reviewed_at"),
   reviewState: sourceChangeReviewState("review_state").notNull().default("review_required"),
 }, (table) => [
   foreignKey({ name: "source_changes_organization_snapshot_fk", columns: [table.organizationId, table.noticeId, table.snapshotId],

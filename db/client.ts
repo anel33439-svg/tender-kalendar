@@ -4,6 +4,7 @@ import { z } from "zod";
 import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
 import type { CalendarDayInput } from "../domain/calendar/types";
 import type { PlanConnection } from "../domain/tenders/plan-repository";
+import { createMetrics } from "../domain/metrics/queries";
 import { createNotificationStore } from "../domain/notifications/service";
 import { createSourceJobs } from "../jobs/source-sync";
 import { createTenderRepository } from "../domain/tenders/repository";
@@ -187,6 +188,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
             verifiedAt: sql`excluded.verified_at`,
           },
         });
+        await tx.insert(auditLog).values({ userId, organizationId, action: "calendar.update", objectType: "organization", objectId: organizationId });
       });
     }
 
@@ -233,8 +235,9 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
         }
       });
     }
+    const metrics = createMetrics<DriverResult>({ userId, organizationId }, scoped);
     const notifications = createNotificationStore<DriverResult>({ userId, organizationId }, scoped);
-    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, yandexDisk, sourceJobs, notifications, ...tenders };
+    return { metrics, getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, yandexDisk, sourceJobs, notifications, ...tenders };
   }
 
   function transitionLot(lotId: string, transition: LotTransition, actor: SpecialistSession) {

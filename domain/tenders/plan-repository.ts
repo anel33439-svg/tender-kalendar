@@ -164,6 +164,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       const [updated] = await tx.update(procedureTemplates).set(parsePlanValue(procedureTemplateInput, input))
         .where(and(templatesFilter, eq(procedureTemplates.id, parsePlanValue(id, templateId)))).returning();
       if (!updated) throw new TenderWorkflowError("not_found");
+      await tx.insert(auditLog).values({ organizationId, userId, action: "template.update", objectType: "organization", objectId: organizationId });
       return updated;
     });
   }
@@ -184,7 +185,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         .filter((task) => task.scheduleState === "critical_insufficient_time");
       for (const task of critical) {
         const { officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState } = task;
-        await tx.insert(lotTasks).values({ ...task, organizationId, lotId, phase: "preliminary" })
+        await tx.insert(lotTasks).values({ ...task, organizationId, lotId, phase: "preliminary", createdAt: now, initiallyCritical: true })
           .onConflictDoUpdate({
             target: [lotTasks.organizationId, lotTasks.lotId, lotTasks.phase, lotTasks.key],
             set: { officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState },
@@ -258,7 +259,8 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
             plannedStartAt: task.plannedStartAt, scheduleState: task.scheduleState, durationUnit: task.durationUnit,
             durationAmount: task.durationAmount, durationBasis: task.durationBasis, phase: "participation",
           }).where(and(tasksFilter(lotId), eq(lotTasks.id, earlyTask.id))).returning()
-          : await tx.insert(lotTasks).values({ ...task, organizationId, lotId, phase: "participation" }).returning();
+          : await tx.insert(lotTasks).values({ ...task, organizationId, lotId, phase: "participation",
+            createdAt: now, initiallyCritical: task.scheduleState === "critical_insufficient_time" }).returning();
         taskIdByKey.set(task.key, saved.id);
       }
       const dependencies = activeRules.flatMap(({ key, prerequisites }) => prerequisites.map((prerequisite) => ({
@@ -309,6 +311,9 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
 
   async function refreshSummary(tx: PlanConnection<Driver>, lot: TenderLot) {
     const { ready } = await packageReadiness(tx, lot);
+    const plan = planFilter(lot.id);
+    await tx.update(lotParticipationPlans).set({ packageReadyAt: ready ? new Date() : null })
+      .where(ready ? and(plan, isNull(lotParticipationPlans.packageReadyAt)) : plan);
     await tx.update(tenderLots).set({ documentReadiness: ready ? "ready" : "incomplete" }).where(lotFilter(lot.id));
   }
 
@@ -383,7 +388,10 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         throw new TenderWorkflowError("invalid_transition");
       }
       if (Object.values(changes).every((value) => value === undefined)) return existing;
-      const [saved] = await tx.update(lotTasks).set(changes).where(filter).returning();
+      const [saved] = await tx.update(lotTasks).set({ ...changes,
+        completedAt: changes.status && changes.status !== existing.status ?
+          (changes.status === "done" ? new Date() : null) : undefined,
+      }).where(filter).returning();
       return saved;
     });
   }

@@ -1,7 +1,7 @@
 import { PgBoss } from "pg-boss";
 import { registerJobs } from "../../jobs/registry";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { notificationDeliveries, organizationMembers, organizations, users, tenderNotices, tenderLots,
+import { auditLog, notificationDeliveries, organizationMembers, organizations, users, tenderNotices, tenderLots,
   lotTasks, sourceEvents } from "../../db/schema";
 import { telegramProvider } from "../../integrations/telegram/provider";
 import { maxProvider } from "../../integrations/max/provider";
@@ -131,4 +131,25 @@ it("uses bound specialist chats, plain messages and safe errors", async () => {
   expect(request.mock.calls[1][1].signal).toBeInstanceOf(AbortSignal);
   await expect(tg.send(input)).rejects.toMatchObject({ code: "transient" });
   await expect(mx.send(input)).rejects.toMatchObject({ message: "uncertain" });
+});
+
+it("honors changed warning windows and disabled channels even for a queued event", async () => {
+  const scope = fixture.db.forOrganization(userId, organizationId);
+  const db = fixture.privilegedDb;
+  const send = vi.fn().mockResolvedValue({externalId:"fake"});
+  const worker = createNotifications(scope, "https://example.org", { telegram: {send} });
+  await db.update(tenderLots).set({status:"awaiting_decision", manualSubmissionAt:new Date(+now + 9 * 86400000)});
+  await db.update(lotTasks).set({status:"not_started", plannedStartAt:null, manualDeadlineAt:new Date(+now + 2 * 86400000)});
+  expect(await worker.reminders(now)).toHaveLength(0);
+  const settings = {timezone:"UTC", approachingHours:48, directorDays:9, telegram:true, max:false, monitoring:false};
+  await scope.metrics.configure(settings);
+  const ids = await worker.reminders(now);
+  expect(ids).toHaveLength(2);
+  await scope.metrics.configure({...settings, telegram:false});
+  await worker.deliver(ids[0], now);
+  expect(send).not.toHaveBeenCalled();
+  expect(await worker.reminders(now)).toEqual([]);
+  await expect(scope.metrics.configure({...settings, approachingHours:0})).rejects.toThrow();
+  await expect(fixture.db.forOrganization(crypto.randomUUID(), organizationId).metrics.configure(settings)).rejects.toThrow();
+  expect((await db.select().from(auditLog)).map(r => r.action)).toEqual(["settings.update","settings.update"]);
 });

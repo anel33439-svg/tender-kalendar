@@ -88,7 +88,8 @@ export async function refreshDossierSchedule<Driver extends PgQueryResultHKT>(
     }
     const [initial] = scheduleTasks([{ ...rule, prerequisites: [] }], lot, calendar, now);
     if (preliminary && initial.scheduleState !== "critical_insufficient_time") continue;
-    const [created] = await tx.insert(lotTasks).values({ ...initial, organizationId, lotId, phase }).returning();
+    const [created] = await tx.insert(lotTasks).values({ ...initial, organizationId, lotId, phase,
+      createdAt: now, initiallyCritical: initial.scheduleState === "critical_insufficient_time" }).returning();
     byKey.set(rule.key, created);
     tasks.push(created);
     changed.add(created.id);

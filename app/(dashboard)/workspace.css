@@ -171,3 +171,10 @@
   .calendar-day-list li > div { display: grid; gap: 2px; }
   .calendar-day-list time { color: var(--muted); }
 }
+
+.pilot-table { overflow-x: auto; }
+.pilot-table table { width: 100%; border-collapse: collapse; text-align: right; }
+.pilot-table :is(th, td) { padding: 11px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.pilot-table th { font-weight: 550; }
+.pilot-table th:first-child { text-align: left; min-width: 155px; white-space: normal; }
+.pilot-table thead, .pilot-table tbody tr:last-child { background: var(--light-blue); }

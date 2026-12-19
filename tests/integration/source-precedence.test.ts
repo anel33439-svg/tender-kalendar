@@ -85,6 +85,16 @@ describe("EIS snapshots and official deadlines", () => {
     expect(await scope().applySourceChanges({ noticeId: notice.id, snapshot: { ...initial, id: "old-resend" }, detectedAt: checkedAt }))
       .toMatchObject({ disposition: "stale", changes: [] });
     expect(await scope().listSourceChanges(notice.id)).toEqual(changes);
+    expect(changes[0].reviewedAt).toBeNull();
+    await scope().reviewSourceChange(changes[0].id);
+    const [reviewed] = await scope().listSourceChanges(notice.id);
+    expect(reviewed.reviewedAt).toBeInstanceOf(Date);
+    await expect(scope().reviewSourceChange(changes[0].id)).rejects.toThrow();
+    expect((await scope().listSourceChanges(notice.id))[0].reviewedAt).toEqual(reviewed.reviewedAt);
+    const report = await scope().metrics.report(new Date("2027-01-01T00:00Z"));
+    expect(report.months.find(m => m.month === "2026-08")).toMatchObject({ detection: 1440 });
+    expect(report.months.find(m => m.month === "2026-09")?.official).toBeGreaterThan(0);
+    expect((await testDb.db.forOrganization(user, otherOrg).metrics.report()).months[0].detection).toBeNull();
   });
 
   it("cancels active lots once and preserves terminal outcomes", async () => {

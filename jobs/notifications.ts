@@ -19,13 +19,18 @@ export function configuredProviders(env: AppEnv): Providers {
 export function createNotifications(scope: ReturnType<Db["forOrganization"]>, appUrl: string, providers: Providers) {
   const store = scope.notifications;
   const channels = (["telegram", "max"] as const).filter(channel => providers[channel]);
+  async function enabledChannels() {
+    const settings = await scope.metrics.settings();
+    return { settings, enabled: channels.filter(channel => settings[channel]) };
+  }
   async function reminders(now: Date) {
-    if (!channels.length) return [];
+    const { settings, enabled } = await enabledChannels();
+    if (!enabled.length) return [];
     const { timezone } = await scope.getOrganization();
-    const events = reminderContexts(await scope.getDashboardData(), timezone, now);
+    const events = reminderContexts(await scope.getDashboardData(), timezone, now, settings);
     const done = new Set((await store.history()).filter(r => r.status === "sent" || r.status === "failed")
       .map(r => r.channel + "/" + r.eventId));
-    return [...events.keys()].filter(id => channels.some(c => !done.has(c + "/" + id)));
+    return [...events.keys()].filter(id => enabled.some(c => !done.has(c + "/" + id)));
   }
 
   async function deliver(eventId: string, now: Date) {
@@ -33,12 +38,16 @@ export function createNotifications(scope: ReturnType<Db["forOrganization"]>, ap
     const source = z.uuid().safeParse(eventId).success;
     let success = true;
     let retry = false;
+    let attempted = false;
     for (const channel of channels) {
+      const { settings, enabled } = await enabledChannels();
+      if (!enabled.includes(channel)) continue;
+      attempted = true;
       const { timezone } = await scope.getOrganization();
       const data = await scope.getDashboardData();
       const event = source ? await store.sourceEvent(eventId) : undefined;
       if (source && !event) return;
-      const context = event ? sourceContext(data, event) : reminderContexts(data, timezone, now).get(eventId);
+      const context = event ? sourceContext(data, event) : reminderContexts(data, timezone, now, settings).get(eventId);
       if (!context) return;
       const message = formatMessage(context, timezone, appUrl);
       const input = { eventId, channel, now };
@@ -56,7 +65,7 @@ export function createNotifications(scope: ReturnType<Db["forOrganization"]>, ap
       if (row.status !== "sent") success = false;
       if (row.status === "retry") retry = true;
     }
-    if (success && source) await scope.sourceJobs.acknowledgeDelivery(eventId, now);
+    if (attempted && success && source) await scope.sourceJobs.acknowledgeDelivery(eventId, now);
     if (retry) throw new Error("Retry delivery");
   }
   return { reminders, deliver, enabled: channels.length > 0 };
