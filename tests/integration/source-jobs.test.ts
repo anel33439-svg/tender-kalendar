@@ -40,7 +40,7 @@ async function setup(reference: string, manual = false) {
   };
   const sync = () => run("source.sync", { organizationId, noticeId: notice.id, windowStart: time });
   const events = async () => (await testDb.privilegedDb.select().from(sourceEvents)).filter(e => e.noticeId === notice.id);
-  return { scope, source, snapshot, notice, create, schedule, send, run, sync, events, advance: () => time += 3 * hour };
+  return { scope, source, snapshot, notice, create, schedule, work, send, run, sync, events, advance: (ms = 3 * hour) => time += ms };
 }
 
 it("schedules one UTC dispatcher and serializes jobs by active source across workers", async () => {
@@ -117,12 +117,12 @@ it("recovers a committed change after queue failure without repeating the provid
 });
 
 it("keeps manual mode healthy without dispatching or raising source alerts", async () => {
-  const { run, send, advance, events } = await setup("107", true);
+  const { run, work, schedule, advance, events } = await setup("107", true);
   advance();
   advance();
-  await run("source.dispatch");
+  expect(work.mock.calls.map(([name]) => name)).toEqual(["source.stale-check"]);
+  expect(schedule.mock.calls.map(([name]) => name)).toEqual(["source.stale-check"]);
   await run("source.stale-check");
-  expect(send).not.toHaveBeenCalled();
   expect(await events()).toEqual([]);
   expect(await testDb.privilegedDb.select().from(workerHealth)).toMatchObject([{ lastSeenAt: new Date(start + 9 * hour) }]);
 });
@@ -141,13 +141,41 @@ it("installs the schedules and throttles duplicate sends with real pg-boss SQL",
   try {
     await boss.start();
     const store = testDb.db.forOrganization(userId, organizationId).sourceJobs;
-    await registerJobs(boss, { store, source: null });
-    expect(await boss.getSchedules("source.dispatch")).toMatchObject([{ cron: "0 */3 * * *" }]);
+    await boss.createQueue("source.sync", { policy: "singleton" });
     const options = { singletonSeconds: 10800, singletonKey: organizationId + "/" + crypto.randomUUID() };
-    expect(await boss.send("source.sync", {}, options)).toBeTruthy();
+    const id = await boss.send("source.sync", {}, options);
+    expect(id).toBeTruthy();
     expect(await boss.send("source.sync", {}, options)).toBeNull();
+    await registerJobs(boss, { store, source: null });
+    expect(await boss.fetch("source.sync")).toMatchObject([{ id }]);
+    await registerJobs(boss, { store, source: createFixtureSource([auction]) });
+    expect(await boss.getSchedules("source.dispatch")).toMatchObject([{ cron: "0 */3 * * *" }]);
   } finally {
     await boss.stop();
   }
   expect(errors).toEqual([]);
 }, 20000);
+
+it("requeues an expired delivery until acknowledged, then leaves the incident open without redelivery", async () => {
+  const { run, advance, scope, send, notice } = await setup("108", true);
+  const [{ id: eventId }] = await testDb.privilegedDb.insert(sourceEvents).values({
+    organizationId, noticeId: notice.id, detectedAt: new Date(start), kind: "source.stale", severity: "critical",
+  }).returning();
+  const deliveries = () => send.mock.calls.filter(([, data]) => (data as { eventId: string }).eventId === eventId);
+  await run("source.stale-check");
+  advance(5 * 60000);
+  await run("source.stale-check");
+  expect(deliveries()).toHaveLength(1);
+  advance(5 * 60000);
+  await run("source.stale-check");
+  expect(deliveries()).toHaveLength(2);
+  expect(deliveries()[1]).toEqual(deliveries()[0]);
+  const deliveredAt = new Date(start + 3 * hour + 10 * 60000);
+  await scope.sourceJobs.acknowledgeDelivery(eventId, deliveredAt);
+  advance();
+  await scope.sourceJobs.acknowledgeDelivery(eventId, new Date(start + 6 * hour));
+  await run("source.stale-check");
+  expect(deliveries()).toHaveLength(2);
+  expect((await testDb.privilegedDb.select().from(sourceEvents)).find(e => e.id === eventId))
+    .toMatchObject({ deliveredAt, closedAt: null });
+});

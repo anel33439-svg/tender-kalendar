@@ -30,6 +30,7 @@ export const sourceEvents = pgTable("source_events", {
   severity: varchar("severity", { enum: ["critical", "warning"] }).notNull(),
   detectedAt: instant("detected_at").notNull(),
   queuedAt: instant("queued_at"),
+  deliveredAt: instant("delivered_at"),
   closedAt: instant("closed_at"),
 }, t => [
   foreignKey({ name: "event_notice_fk", columns: [t.organizationId, t.noticeId],

@@ -1,0 +1,1 @@
+ALTER TABLE "source_events" ADD COLUMN "delivered_at" timestamp with time zone;

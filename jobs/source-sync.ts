@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { sourceEvents, sourceMonitoring, workerHealth } from "../db/schema/jobs";
 import { tenderNotices } from "../db/schema/tenders";
@@ -99,9 +99,12 @@ export function createSourceJobs<Driver extends PgQueryResultHKT>(
     });
   }
 
-  function pending() {
+  function pending(now: Date) {
+    const retryBefore = new Date(now.getTime() - 10 * 60000);
     return withMembership(tx => tx.select({ eventId: sourceEvents.id }).from(sourceEvents)
-      .where(and(events, isNull(sourceEvents.queuedAt), isNull(sourceEvents.closedAt))));
+      .where(and(events, isNull(sourceEvents.deliveredAt), isNull(sourceEvents.closedAt),
+        or(isNull(sourceEvents.queuedAt), lte(sourceEvents.queuedAt, retryBefore))))
+      .orderBy(sql`${sourceEvents.queuedAt} asc nulls first`, sourceEvents.detectedAt, sourceEvents.id).limit(100));
   }
 
   function markQueued(id: string, queuedAt: Date) {
@@ -110,5 +113,13 @@ export function createSourceJobs<Driver extends PgQueryResultHKT>(
     });
   }
 
-  return { organizationId, active, sync, sweep, heartbeat, pending, markQueued };
+  // The delivery consumer acknowledges only after all required channels have succeeded.
+  function acknowledgeDelivery(id: string, deliveredAt: Date) {
+    return withMembership(async tx => {
+      await tx.update(sourceEvents).set({ deliveredAt })
+        .where(and(events, eq(sourceEvents.id, id), isNull(sourceEvents.deliveredAt)));
+    });
+  }
+
+  return { organizationId, active, sync, sweep, heartbeat, pending, markQueued, acknowledgeDelivery };
 }
