@@ -3,6 +3,8 @@ import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
 import type { CalendarDayInput } from "../domain/calendar/types";
+import type { PlanConnection } from "../domain/tenders/plan-repository";
+import { createSourceJobs } from "../jobs/source-sync";
 import { createTenderRepository } from "../domain/tenders/repository";
 import type { LotTransition } from "../domain/tenders/types";
 import { TenderWorkflowError } from "../domain/tenders/workflow";
@@ -203,21 +205,20 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
       });
     }
 
-    const tenders = createTenderRepository<DriverResult>(
-      { userId, organizationId },
-      async (operation) => {
-        try {
-          return await db.transaction(async (tx) => {
-            await requireMembership(tx, userId, organizationId, true);
-            return operation(tx);
-          });
-        } catch (error) {
-          if (error instanceof OrganizationScopeError || error instanceof TenderWorkflowError) throw error;
-          // Driver errors can contain SQL parameters. Translate only after rollback.
-          throw new TenderWorkflowError("storage_failure");
-        }
-      },
-    );
+    async function scoped<Result>(operation: (tx: PlanConnection<DriverResult>) => Promise<Result>) {
+      try {
+        return await db.transaction(async (tx) => {
+          await requireMembership(tx, userId, organizationId, true);
+          return operation(tx);
+        });
+      } catch (error) {
+        if (error instanceof OrganizationScopeError || error instanceof TenderWorkflowError) throw error;
+        // Driver errors can contain SQL parameters. Translate only after rollback.
+        throw new TenderWorkflowError("storage_failure");
+      }
+    }
+    const tenders = createTenderRepository<DriverResult>({ userId, organizationId }, scoped);
+    const sourceJobs = createSourceJobs<DriverResult>({ userId, organizationId }, scoped);
     function yandexDisk(settings: DiskSettings | null) {
       return createDiskRepository<DriverResult>({ userId, organizationId }, settings, async (operation) => {
         try {
@@ -231,7 +232,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
         }
       });
     }
-    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, yandexDisk, ...tenders };
+    return { getOrganization, renameOrganization, importCalendarDays, listCalendarDays, loadBusinessCalendar, yandexDisk, sourceJobs, ...tenders };
   }
 
   function transitionLot(lotId: string, transition: LotTransition, actor: SpecialistSession) {
