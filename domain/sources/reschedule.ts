@@ -13,11 +13,11 @@ import type { SourceNotice } from "./types";
 
 export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   tx: PlanConnection<Driver>, lot: TenderLot, now: Date,
-  source: { procedure: SourceNotice["procedure"]; submissionChanged: boolean },
+  source: { procedure: SourceNotice["procedure"]; submissionChanged: boolean; dossierChanged?: boolean },
 ): Promise<string[]> {
   const lotFilter = and(eq(lotTasks.organizationId, lot.organizationId), eq(lotTasks.lotId, lot.id));
   const tasks = await tx.select().from(lotTasks).where(lotFilter);
-  if (!source.submissionChanged && tasks.every((task) => !isPending(task))) return [];
+  if (!source.submissionChanged && !source.dossierChanged && tasks.every((task) => !isPending(task))) return [];
   const [organization] = await tx.select({ timezone: organizations.timezone }).from(organizations)
     .where(eq(organizations.id, lot.organizationId));
   if (source.submissionChanged && ["participating", "preparation", "ready"].includes(lot.status)) {
@@ -26,12 +26,26 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   const days = await tx.select().from(businessCalendarDays)
     .where(eq(businessCalendarDays.organizationId, lot.organizationId));
   const calendar = new BusinessCalendar(organization.timezone, days);
-  const dossier = source.submissionChanged
+  const dossier = source.submissionChanged || source.dossierChanged
     ? await refreshDossierSchedule(tx, lot, tasks, calendar, now, source.procedure)
     : { changed: new Set<string>(), satisfied: new Set<string>(), resumed: new Set<string>() };
   const edges = await tx.select().from(lotTaskDependencies).where(and(
     eq(lotTaskDependencies.organizationId, lot.organizationId), eq(lotTaskDependencies.lotId, lot.id),
   ));
+  // Dossier edits affect acquisition work and its connected dependency graph only.
+  const affected = new Set([...dossier.changed, ...dossier.satisfied, ...dossier.resumed]);
+  if (source.dossierChanged && !source.submissionChanged) {
+    let expanded = true;
+    while (expanded) {
+      expanded = false;
+      for (const { taskId, prerequisiteId } of edges) {
+        if (!affected.has(taskId) && !affected.has(prerequisiteId)) continue;
+        if (!affected.has(taskId) || !affected.has(prerequisiteId)) expanded = true;
+        affected.add(taskId);
+        affected.add(prerequisiteId);
+      }
+    }
+  }
   const inactiveDossierTaskIds = new Set(tasks.filter((task) => dossier.satisfied.has(task.id) ||
     (task.scheduleState === "satisfied_by_dossier" && !dossier.resumed.has(task.id))).map((task) => task.id));
   const prerequisites = new Map<string, string[]>();
@@ -51,6 +65,7 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   for (const { key, officialDeadlineAt, internalDeadlineAt, plannedStartAt: proposedStart, scheduleState: proposedState } of
     scheduleTasks(rules, lot, calendar, now)) {
     const task = current.get(key)!;
+    if (source.dossierChanged && !source.submissionChanged && !affected.has(key)) continue;
     if (!isPending(task) || (inactiveDossierTaskIds.has(key) && !dossier.satisfied.has(key))) continue;
     const plannedStartAt = dossier.satisfied.has(key) ? null : proposedStart;
     const scheduleState = dossier.satisfied.has(key) ? "satisfied_by_dossier" : proposedState;

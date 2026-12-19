@@ -260,6 +260,61 @@ describe("lot preparation plans", () => {
     }
   });
 
+  it("reconciles dossier addition against an existing critical task", async () => {
+    const { id } = await decisionLot();
+    await scope().transitionLot(id, { to: "participating", occurredAt: now });
+    const plan = await scope().generateParticipationPlan(id, (await template()).id, now);
+    const task = plan.tasks.find((entry) => entry.key === "tax_certificate")!;
+    expect(task.scheduleState).toBe("critical_insufficient_time");
+    const certificate = await scope().upsertDossierDocument({ type: "tax_clearance", title: "Added",
+      externalUrl: "https://disk.yandex.ru/d/added", expiresOn: "2026-08-31" });
+    try {
+      expect((await scope().getParticipationPlan(id))!.tasks.find((entry) => entry.id === task.id))
+        .toMatchObject({ scheduleState: "satisfied_by_dossier", plannedStartAt: null });
+    } finally {
+      await scope().upsertDossierDocument({ ...certificate, externalUrl: null });
+    }
+  });
+
+  it("reconciles dossier metadata, selection and applicability without a submission change", async () => {
+    const certificate = await scope().upsertDossierDocument({ type: "tax_clearance", title: "Reconcile",
+      externalUrl: "https://disk.yandex.ru/d/reconcile", expiresOn: "2026-08-31" });
+    try {
+      const { id } = await decisionLot();
+      await scope().transitionLot(id, { to: "participating", occurredAt: now });
+      const plan = await scope().generateParticipationPlan(id, (await template()).id, now);
+      expect(plan.tasks.some((task) => task.key === "tax_certificate")).toBe(false);
+      const [unrelated] = await testDb.privilegedDb.insert(lotTasks).values({ organizationId: org, lotId: id,
+        key: "custom_review", title: "Custom review", phase: "participation", anchor: "submission",
+        plannedStartAt: now, internalDeadlineAt: deadline, scheduleState: "normal" }).returning();
+      await scope().upsertDossierDocument({ ...certificate, expiresOn: "2026-08-21" });
+      const state = async () => (await scope().getParticipationPlan(id))!.tasks.find((task) => task.key === "tax_certificate");
+      expect(await state()).toMatchObject({ scheduleState: "critical_insufficient_time" });
+      const task = (await state())!;
+      const manualDeadlineAt = new Date("2026-08-25T08:00:00Z");
+      await scope().updatePlanTask(id, task.id, { status: "in_progress", comment: "Requested",
+        executorLabel: "Accountant", manualDeadlineAt });
+      await scope().upsertDossierDocument({ ...certificate, expiresOn: "2026-08-31" });
+      expect(await state()).toMatchObject({ id: task.id, scheduleState: "satisfied_by_dossier", plannedStartAt: null,
+        status: "in_progress", comment: "Requested", executorLabel: "Accountant", manualDeadlineAt });
+      const tax = plan.documents.find((document) => document.key === "tax_clearance")!;
+      const expired = await scope().upsertDossierDocument({ type: "tax_clearance", title: "Expired",
+        externalUrl: "https://disk.yandex.ru/d/expired", expiresOn: "2026-08-21" });
+      await scope().updateLotDocument(id, tax.id, { dossierDocumentId: expired.id });
+      expect(await state()).toMatchObject({ scheduleState: "critical_insufficient_time" });
+      await scope().updateLotDocument(id, tax.id, { status: "not_applicable", comment: "Exception" });
+      expect(await state()).toMatchObject({ scheduleState: "satisfied_by_dossier", plannedStartAt: null });
+      await scope().updateLotDocument(id, tax.id, { status: "not_started" });
+      expect(await state()).toMatchObject({ scheduleState: "critical_insufficient_time" });
+      await scope().updateLotDocument(id, tax.id, { dossierDocumentId: certificate.id });
+      expect(await state()).toMatchObject({ scheduleState: "satisfied_by_dossier" });
+      expect((await scope().getLot(id))!.manualSubmissionAt).toEqual(deadline);
+      expect((await scope().getParticipationPlan(id))!.tasks.find((entry) => entry.id === unrelated.id)).toEqual(unrelated);
+    } finally {
+      await scope().upsertDossierDocument({ ...certificate, externalUrl: null });
+    }
+  });
+
   it("skips acquisition of a reusable certificate in both phases and preserves prior work", async () => {
     const { id: existingLot } = await decisionLot();
     const { warnings: existingWarnings } = await scope().generateFeasibilityCheck(existingLot, now);

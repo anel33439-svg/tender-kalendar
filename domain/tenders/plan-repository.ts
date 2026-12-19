@@ -23,6 +23,7 @@ import { tenderProcedures } from "./types";
 import type { TenderLot } from "./types";
 import { observeReadiness, observeSecurity } from "./observations";
 import { TenderWorkflowError } from "./workflow";
+import { rescheduleTasks } from "../sources/reschedule";
 
 const id = z.uuid();
 const comment = boundedText(documentCommentLimit).nullish();
@@ -292,14 +293,14 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       if (!id) {
         const [created] = await tx.insert(dossierDocuments).values({ ...document, organizationId }).returning();
         await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: created.id });
-        for (const lot of active) await refreshSummary(tx, lot);
+        for (const lot of active) await refreshSummary(tx, lot, true);
         return created;
       }
       const [saved] = await tx.update(dossierDocuments).set(document)
         .where(and(dossierFilter, eq(dossierDocuments.id, id), eq(dossierDocuments.type, document.type))).returning();
       if (!saved) throw new TenderWorkflowError("not_found");
       await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: saved.id });
-      for (const lot of active) await refreshSummary(tx, lot);
+      for (const lot of active) await refreshSummary(tx, lot, true);
       return saved;
     });
   }
@@ -316,8 +317,13 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
     return withMembership(async (tx) => packageReadiness(tx, await lockLot(tx, lotId)));
   }
 
-  async function refreshSummary(tx: PlanConnection<Driver>, lot: TenderLot) {
+  async function refreshSummary(tx: PlanConnection<Driver>, lot: TenderLot, dossierChanged = false) {
     if (lot.planStatus !== "generated") return false;
+    if (dossierChanged) {
+      const [notice] = await tx.select({ procedure: tenderNotices.procedure }).from(tenderNotices)
+        .where(and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, lot.noticeId)));
+      await rescheduleTasks(tx, lot, new Date(), { procedure: notice.procedure, submissionChanged: false, dossierChanged: true });
+    }
     const ready = await observeReadiness(tx, lot, await timezone(tx), new Date());
     await tx.update(tenderLots).set({ documentReadiness: ready ? "ready" : "incomplete" }).where(lotFilter(lot.id));
     return ready;
@@ -378,7 +384,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
       if (reference !== undefined) {
         await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: saved.id });
       }
-      if (existing.stage === "submission") await refreshSummary(tx, lot);
+      if (existing.stage === "submission") await refreshSummary(tx, lot, existing.kind === "dossier");
       return saved;
     });
   }
