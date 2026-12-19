@@ -1,0 +1,3151 @@
+{
+  "id": "80e1fa6e-d6cc-4d25-bf4f-4184801c9e1a",
+  "prevId": "8260f9d5-9776-4bae-816f-f4c31837af8a",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.audit_log": {
+      "name": "audit_log",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "action": {
+          "name": "action",
+          "type": "audit_action",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_type": {
+          "name": "object_type",
+          "type": "audit_object_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "object_id": {
+          "name": "object_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "audit_log_organization_created_at_idx": {
+          "name": "audit_log_organization_created_at_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "audit_log_organization_id_organizations_id_fk": {
+          "name": "audit_log_organization_id_organizations_id_fk",
+          "tableFrom": "audit_log",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.business_calendar_days": {
+      "name": "business_calendar_days",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_business_day": {
+          "name": "is_business_day",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verified_at": {
+          "name": "verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "business_calendar_days_organization_id_organizations_id_fk": {
+          "name": "business_calendar_days_organization_id_organizations_id_fk",
+          "tableFrom": "business_calendar_days",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "business_calendar_days_organization_id_date_pk": {
+          "name": "business_calendar_days_organization_id_date_pk",
+          "columns": [
+            "organization_id",
+            "date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.organizations": {
+      "name": "organizations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.lot_assessments": {
+      "name": "lot_assessments",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "technical_feasibility": {
+          "name": "technical_feasibility",
+          "type": "lot_technical_feasibility",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "executor_role": {
+          "name": "executor_role",
+          "type": "lot_assessment_executor_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "documentation_reviewed": {
+          "name": "documentation_reviewed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "initial_price_minor": {
+          "name": "initial_price_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_cost_minor": {
+          "name": "estimated_cost_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "estimated_margin_bps": {
+          "name": "estimated_margin_bps",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bid_security_amount_minor": {
+          "name": "bid_security_amount_minor",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bid_security_method": {
+          "name": "bid_security_method",
+          "type": "lot_security_method",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "key_risks": {
+          "name": "key_risks",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lot_assessments_organization_id_organizations_id_fk": {
+          "name": "lot_assessments_organization_id_organizations_id_fk",
+          "tableFrom": "lot_assessments",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_assessments_organization_lot_fk": {
+          "name": "lot_assessments_organization_lot_fk",
+          "tableFrom": "lot_assessments",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lot_assessments_organization_id_lot_id_pk": {
+          "name": "lot_assessments_organization_id_lot_id_pk",
+          "columns": [
+            "organization_id",
+            "lot_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lot_assessment_price_bounds": {
+          "name": "lot_assessment_price_bounds",
+          "value": "\"lot_assessments\".\"initial_price_minor\" between 0 and 100000000000000"
+        },
+        "lot_assessment_cost_bounds": {
+          "name": "lot_assessment_cost_bounds",
+          "value": "\"lot_assessments\".\"estimated_cost_minor\" between 0 and 100000000000000"
+        },
+        "lot_assessment_security_bounds": {
+          "name": "lot_assessment_security_bounds",
+          "value": "\"lot_assessments\".\"bid_security_amount_minor\" between 0 and 100000000000000"
+        },
+        "lot_assessment_margin_bounds": {
+          "name": "lot_assessment_margin_bounds",
+          "value": "\"lot_assessments\".\"estimated_margin_bps\" between -100000 and 10000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_decisions": {
+      "name": "lot_decisions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision": {
+          "name": "decision",
+          "type": "lot_decision",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision_maker_role": {
+          "name": "decision_maker_role",
+          "type": "lot_decision_maker_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'director'"
+        },
+        "recorded_by_user_id": {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entered_at": {
+          "name": "entered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "lot_decisions_organization_lot_idx": {
+          "name": "lot_decisions_organization_lot_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lot_decisions_organization_id_organizations_id_fk": {
+          "name": "lot_decisions_organization_id_organizations_id_fk",
+          "tableFrom": "lot_decisions",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_decisions_organization_lot_fk": {
+          "name": "lot_decisions_organization_lot_fk",
+          "tableFrom": "lot_decisions",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lot_decisions_decline_reason_check": {
+          "name": "lot_decisions_decline_reason_check",
+          "value": "\"lot_decisions\".\"decision\" <> 'declined'\n    or (\"lot_decisions\".\"reason\" is not null and \"lot_decisions\".\"reason\" ~ '[^[:space:]]')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_status_history": {
+      "name": "lot_status_history",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_status": {
+          "name": "from_status",
+          "type": "lot_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_status": {
+          "name": "to_status",
+          "type": "lot_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_by_user_id": {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entered_at": {
+          "name": "entered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "lot_status_history_organization_lot_idx": {
+          "name": "lot_status_history_organization_lot_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lot_status_history_organization_id_organizations_id_fk": {
+          "name": "lot_status_history_organization_id_organizations_id_fk",
+          "tableFrom": "lot_status_history",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_status_history_organization_lot_fk": {
+          "name": "lot_status_history_organization_lot_fk",
+          "tableFrom": "lot_status_history",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lot_status_history_outcome_reason_check": {
+          "name": "lot_status_history_outcome_reason_check",
+          "value": "\"lot_status_history\".\"to_status\" not in ('declined', 'rejected')\n    or (\"lot_status_history\".\"reason\" is not null and \"lot_status_history\".\"reason\" ~ '[^[:space:]]')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.tender_lots": {
+      "name": "tender_lots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_number": {
+          "name": "lot_number",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lot_id": {
+          "name": "source_lot_id",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_listed": {
+          "name": "source_listed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "lot_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'found'"
+        },
+        "source_submission_at": {
+          "name": "source_submission_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_procedure_at": {
+          "name": "source_procedure_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_bid_security_at": {
+          "name": "source_bid_security_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_contract_security_at": {
+          "name": "source_contract_security_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_contract_signing_at": {
+          "name": "source_contract_signing_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_submission_at": {
+          "name": "manual_submission_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_procedure_at": {
+          "name": "manual_procedure_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_bid_security_at": {
+          "name": "manual_bid_security_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_contract_security_at": {
+          "name": "manual_contract_security_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_contract_signing_at": {
+          "name": "manual_contract_signing_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "plan_status": {
+          "name": "plan_status",
+          "type": "lot_plan_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'not_generated'"
+        },
+        "document_readiness": {
+          "name": "document_readiness",
+          "type": "lot_document_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'not_checked'"
+        },
+        "bid_security_status": {
+          "name": "bid_security_status",
+          "type": "lot_bid_security_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'not_started'"
+        }
+      },
+      "indexes": {
+        "tender_lots_notice_listed_lot_number_uq": {
+          "name": "tender_lots_notice_listed_lot_number_uq",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "notice_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lot_number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"tender_lots\".\"source_listed\" = true",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tender_lots_organization_id_organizations_id_fk": {
+          "name": "tender_lots_organization_id_organizations_id_fk",
+          "tableFrom": "tender_lots",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "tender_lots_organization_notice_fk": {
+          "name": "tender_lots_organization_notice_fk",
+          "tableFrom": "tender_lots",
+          "tableTo": "tender_notices",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tender_lots_organization_id_uq": {
+          "name": "tender_lots_organization_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
+        },
+        "tender_lots_notice_source_lot_uq": {
+          "name": "tender_lots_notice_source_lot_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "notice_id",
+            "source_lot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.tender_notices": {
+      "name": "tender_notices",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "tender_source",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_reference": {
+          "name": "source_reference",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_url": {
+          "name": "source_url",
+          "type": "varchar(2048)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_name": {
+          "name": "customer_name",
+          "type": "varchar(500)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "law": {
+          "name": "law",
+          "type": "tender_law",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "procedure": {
+          "name": "procedure",
+          "type": "tender_procedure",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "tender_platform",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "platform_url": {
+          "name": "platform_url",
+          "type": "varchar(2048)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "tender_notices_organization_id_organizations_id_fk": {
+          "name": "tender_notices_organization_id_organizations_id_fk",
+          "tableFrom": "tender_notices",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "tender_notices_organization_id_uq": {
+          "name": "tender_notices_organization_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
+        },
+        "tender_notices_source_reference_uq": {
+          "name": "tender_notices_source_reference_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "source",
+            "source_reference"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "tender_notices_eis_reference_check": {
+          "name": "tender_notices_eis_reference_check",
+          "value": "\"tender_notices\".\"source\" <> 'eis'\n    or (\"tender_notices\".\"source_reference\" is not null and \"tender_notices\".\"source_reference\" ~ '[^[:space:]]')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_participation_plans": {
+      "name": "lot_participation_plans",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template_id": {
+          "name": "template_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_rules": {
+          "name": "task_rules",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checklist_confirmed_at": {
+          "name": "checklist_confirmed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lot_participation_plans_organization_id_organizations_id_fk": {
+          "name": "lot_participation_plans_organization_id_organizations_id_fk",
+          "tableFrom": "lot_participation_plans",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_participation_plans_organization_lot_fk": {
+          "name": "lot_participation_plans_organization_lot_fk",
+          "tableFrom": "lot_participation_plans",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_participation_plans_organization_template_fk": {
+          "name": "lot_participation_plans_organization_template_fk",
+          "tableFrom": "lot_participation_plans",
+          "tableTo": "procedure_templates",
+          "columnsFrom": [
+            "organization_id",
+            "template_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lot_participation_plans_organization_lot_uq": {
+          "name": "lot_participation_plans_organization_lot_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "lot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.lot_task_dependencies": {
+      "name": "lot_task_dependencies",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prerequisite_id": {
+          "name": "prerequisite_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lot_task_dependencies_organization_id_organizations_id_fk": {
+          "name": "lot_task_dependencies_organization_id_organizations_id_fk",
+          "tableFrom": "lot_task_dependencies",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_task_dependencies_organization_task_fk": {
+          "name": "lot_task_dependencies_organization_task_fk",
+          "tableFrom": "lot_task_dependencies",
+          "tableTo": "lot_tasks",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id",
+            "task_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "lot_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_task_dependencies_organization_prerequisite_fk": {
+          "name": "lot_task_dependencies_organization_prerequisite_fk",
+          "tableFrom": "lot_task_dependencies",
+          "tableTo": "lot_tasks",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id",
+            "prerequisite_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "lot_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lot_task_dependencies_edge_uq": {
+          "name": "lot_task_dependencies_edge_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "lot_id",
+            "task_id",
+            "prerequisite_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "lot_task_dependencies_no_self_check": {
+          "name": "lot_task_dependencies_no_self_check",
+          "value": "\"lot_task_dependencies\".\"task_id\" <> \"lot_task_dependencies\".\"prerequisite_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_tasks": {
+      "name": "lot_tasks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(250)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "phase": {
+          "name": "phase",
+          "type": "lot_task_phase",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "anchor": {
+          "name": "anchor",
+          "type": "lot_task_anchor",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "official_deadline_at": {
+          "name": "official_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "internal_deadline_at": {
+          "name": "internal_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "manual_deadline_at": {
+          "name": "manual_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "planned_start_at": {
+          "name": "planned_start_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_unit": {
+          "name": "duration_unit",
+          "type": "task_duration_unit",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_amount": {
+          "name": "duration_amount",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_basis": {
+          "name": "duration_basis",
+          "type": "task_duration_basis",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'work'"
+        },
+        "schedule_state": {
+          "name": "schedule_state",
+          "type": "lot_task_schedule_state",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "executor_role": {
+          "name": "executor_role",
+          "type": "external_executor_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "executor_label": {
+          "name": "executor_label",
+          "type": "varchar(120)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "lot_task_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'not_started'"
+        },
+        "external_url": {
+          "name": "external_url",
+          "type": "varchar(2048)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment": {
+          "name": "comment",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lot_tasks_organization_id_organizations_id_fk": {
+          "name": "lot_tasks_organization_id_organizations_id_fk",
+          "tableFrom": "lot_tasks",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_tasks_organization_lot_fk": {
+          "name": "lot_tasks_organization_lot_fk",
+          "tableFrom": "lot_tasks",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lot_tasks_organization_lot_id_uq": {
+          "name": "lot_tasks_organization_lot_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "lot_id",
+            "id"
+          ]
+        },
+        "lot_tasks_organization_lot_phase_key_uq": {
+          "name": "lot_tasks_organization_lot_phase_key_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "lot_id",
+            "phase",
+            "key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "lot_tasks_duration_check": {
+          "name": "lot_tasks_duration_check",
+          "value": "(\"lot_tasks\".\"duration_unit\" is null and \"lot_tasks\".\"duration_amount\" is null)\n    or (\"lot_tasks\".\"duration_unit\" is not null and \"lot_tasks\".\"duration_amount\" is not null\n      and \"lot_tasks\".\"duration_amount\" between 0 and (case when \"lot_tasks\".\"duration_unit\" = 'hours' then 8784 else 366 end))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.procedure_templates": {
+      "name": "procedure_templates",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "procedure": {
+          "name": "procedure",
+          "type": "tender_procedure",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "documents": {
+          "name": "documents",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "tasks": {
+          "name": "tasks",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "procedure_templates_organization_id_organizations_id_fk": {
+          "name": "procedure_templates_organization_id_organizations_id_fk",
+          "tableFrom": "procedure_templates",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "procedure_templates_organization_id_uq": {
+          "name": "procedure_templates_organization_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "id"
+          ]
+        },
+        "procedure_templates_organization_procedure_uq": {
+          "name": "procedure_templates_organization_procedure_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "procedure"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.dossier_documents": {
+      "name": "dossier_documents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "dossier_document_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(250)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_url": {
+          "name": "external_url",
+          "type": "varchar(2048)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disk_path": {
+          "name": "disk_path",
+          "type": "varchar(1024)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disk_resource_id": {
+          "name": "disk_resource_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "varchar(100)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "issued_on": {
+          "name": "issued_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_on": {
+          "name": "expires_on",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "max_age_days": {
+          "name": "max_age_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "owner_role": {
+          "name": "owner_role",
+          "type": "external_executor_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment": {
+          "name": "comment",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "dossier_documents_organization_id_organizations_id_fk": {
+          "name": "dossier_documents_organization_id_organizations_id_fk",
+          "tableFrom": "dossier_documents",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "dossier_documents_organization_type_id_uq": {
+          "name": "dossier_documents_organization_type_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "type",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dossier_documents_date_order_check": {
+          "name": "dossier_documents_date_order_check",
+          "value": "\"dossier_documents\".\"expires_on\" >= \"dossier_documents\".\"issued_on\""
+        },
+        "dossier_documents_age_check": {
+          "name": "dossier_documents_age_check",
+          "value": "\"dossier_documents\".\"max_age_days\" between 0 and 3660"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_readiness_overrides": {
+      "name": "lot_readiness_overrides",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "calculated_readiness": {
+          "name": "calculated_readiness",
+          "type": "varchar(12)",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'incomplete'"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recorded_by_user_id": {
+          "name": "recorded_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entered_at": {
+          "name": "entered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lot_readiness_overrides_organization_lot_idx": {
+          "name": "lot_readiness_overrides_organization_lot_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lot_readiness_overrides_organization_id_organizations_id_fk": {
+          "name": "lot_readiness_overrides_organization_id_organizations_id_fk",
+          "tableFrom": "lot_readiness_overrides",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_readiness_overrides_organization_lot_fk": {
+          "name": "lot_readiness_overrides_organization_lot_fk",
+          "tableFrom": "lot_readiness_overrides",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "lot_readiness_overrides_reason_check": {
+          "name": "lot_readiness_overrides_reason_check",
+          "value": "\"lot_readiness_overrides\".\"reason\" ~ '[^[:space:]]'"
+        },
+        "lot_readiness_overrides_calculated_check": {
+          "name": "lot_readiness_overrides_calculated_check",
+          "value": "\"lot_readiness_overrides\".\"calculated_readiness\" = 'incomplete'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lot_required_documents": {
+      "name": "lot_required_documents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "lot_document_kind",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "dossier_type": {
+          "name": "dossier_type",
+          "type": "dossier_document_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dossier_document_id": {
+          "name": "dossier_document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(250)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "lot_document_stage",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "required": {
+          "name": "required",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "max_age_days": {
+          "name": "max_age_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "lot_checklist_document_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'not_started'"
+        },
+        "external_url": {
+          "name": "external_url",
+          "type": "varchar(2048)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disk_path": {
+          "name": "disk_path",
+          "type": "varchar(1024)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disk_resource_id": {
+          "name": "disk_resource_id",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "comment": {
+          "name": "comment",
+          "type": "varchar(1000)",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lot_required_documents_organization_id_organizations_id_fk": {
+          "name": "lot_required_documents_organization_id_organizations_id_fk",
+          "tableFrom": "lot_required_documents",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_required_documents_organization_plan_fk": {
+          "name": "lot_required_documents_organization_plan_fk",
+          "tableFrom": "lot_required_documents",
+          "tableTo": "lot_participation_plans",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "lot_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lot_required_documents_organization_dossier_fk": {
+          "name": "lot_required_documents_organization_dossier_fk",
+          "tableFrom": "lot_required_documents",
+          "tableTo": "dossier_documents",
+          "columnsFrom": [
+            "organization_id",
+            "dossier_type",
+            "dossier_document_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "type",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lot_required_documents_organization_lot_key_uq": {
+          "name": "lot_required_documents_organization_lot_key_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "lot_id",
+            "key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "lot_required_documents_dossier_type_check": {
+          "name": "lot_required_documents_dossier_type_check",
+          "value": "(\"lot_required_documents\".\"kind\" = 'dossier') = (\"lot_required_documents\".\"dossier_type\" is not null)\n    and (\"lot_required_documents\".\"kind\" = 'dossier' or \"lot_required_documents\".\"dossier_document_id\" is null)"
+        },
+        "lot_required_documents_age_check": {
+          "name": "lot_required_documents_age_check",
+          "value": "\"lot_required_documents\".\"max_age_days\" between 0 and 3660"
+        },
+        "lot_required_documents_exemption_check": {
+          "name": "lot_required_documents_exemption_check",
+          "value": "\"lot_required_documents\".\"status\" <> 'not_applicable'\n    or (\"lot_required_documents\".\"comment\" is not null and \"lot_required_documents\".\"comment\" ~ '[^[:space:]]')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.organization_members": {
+      "name": "organization_members",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "organization_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "organization_members_user_id_idx": {
+          "name": "organization_members_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "organization_members_organization_id_organizations_id_fk": {
+          "name": "organization_members_organization_id_organizations_id_fk",
+          "tableFrom": "organization_members",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "organization_members_user_id_users_id_fk": {
+          "name": "organization_members_user_id_users_id_fk",
+          "tableFrom": "organization_members",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "organization_members_organization_id_user_id_pk": {
+          "name": "organization_members_organization_id_user_id_pk",
+          "columns": [
+            "organization_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "working_email": {
+          "name": "working_email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "display_name": {
+          "name": "display_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "yandex_subject": {
+          "name": "yandex_subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "users_yandex_subject_unique": {
+          "name": "users_yandex_subject_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "yandex_subject"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.eis_source_checks": {
+      "name": "eis_source_checks",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "current_snapshot_id": {
+          "name": "current_snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_attempted_at": {
+          "name": "last_attempted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_successful_at": {
+          "name": "last_successful_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consecutive_failures": {
+          "name": "consecutive_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "last_error_code": {
+          "name": "last_error_code",
+          "type": "source_error_code",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "eis_source_checks_organization_id_organizations_id_fk": {
+          "name": "eis_source_checks_organization_id_organizations_id_fk",
+          "tableFrom": "eis_source_checks",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "eis_source_checks_organization_notice_fk": {
+          "name": "eis_source_checks_organization_notice_fk",
+          "tableFrom": "eis_source_checks",
+          "tableTo": "tender_notices",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "eis_source_checks_current_snapshot_fk": {
+          "name": "eis_source_checks_current_snapshot_fk",
+          "tableFrom": "eis_source_checks",
+          "tableTo": "source_snapshots",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id",
+            "current_snapshot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "notice_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "eis_source_checks_organization_notice_uq": {
+          "name": "eis_source_checks_organization_notice_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "notice_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.source_changes": {
+      "name": "source_changes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lot_id": {
+          "name": "lot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_lot_id": {
+          "name": "source_lot_id",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "field": {
+          "name": "field",
+          "type": "source_change_field",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "old_value": {
+          "name": "old_value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "new_value": {
+          "name": "new_value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "detected_at": {
+          "name": "detected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "affected_task_ids": {
+          "name": "affected_task_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "review_state": {
+          "name": "review_state",
+          "type": "source_change_review_state",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'review_required'"
+        }
+      },
+      "indexes": {
+        "source_changes_organization_notice_detected_idx": {
+          "name": "source_changes_organization_notice_detected_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "notice_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "detected_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "source_changes_organization_id_organizations_id_fk": {
+          "name": "source_changes_organization_id_organizations_id_fk",
+          "tableFrom": "source_changes",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "source_changes_organization_snapshot_fk": {
+          "name": "source_changes_organization_snapshot_fk",
+          "tableFrom": "source_changes",
+          "tableTo": "source_snapshots",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id",
+            "snapshot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "notice_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "source_changes_organization_lot_fk": {
+          "name": "source_changes_organization_lot_fk",
+          "tableFrom": "source_changes",
+          "tableTo": "tender_lots",
+          "columnsFrom": [
+            "organization_id",
+            "lot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "source_changes_snapshot_fingerprint_uq": {
+          "name": "source_changes_snapshot_fingerprint_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "snapshot_id",
+            "fingerprint"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.source_snapshots": {
+      "name": "source_snapshots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "provider_snapshot_id": {
+          "name": "provider_snapshot_id",
+          "type": "varchar(128)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_hash": {
+          "name": "content_hash",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "detected_at": {
+          "name": "detected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "source_snapshots_organization_id_organizations_id_fk": {
+          "name": "source_snapshots_organization_id_organizations_id_fk",
+          "tableFrom": "source_snapshots",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "source_snapshots_organization_notice_fk": {
+          "name": "source_snapshots_organization_notice_fk",
+          "tableFrom": "source_snapshots",
+          "tableTo": "tender_notices",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "source_snapshots_organization_notice_id_uq": {
+          "name": "source_snapshots_organization_notice_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "notice_id",
+            "id"
+          ]
+        },
+        "source_snapshots_provider_snapshot_uq": {
+          "name": "source_snapshots_provider_snapshot_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "notice_id",
+            "provider_snapshot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.yandex_disk_connections": {
+      "name": "yandex_disk_connections",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "device_id": {
+          "name": "device_id",
+          "type": "varchar(50)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "base_path": {
+          "name": "base_path",
+          "type": "varchar(1024)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scopes": {
+          "name": "scopes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "access_ciphertext": {
+          "name": "access_ciphertext",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refresh_ciphertext": {
+          "name": "refresh_ciphertext",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "refreshed_at": {
+          "name": "refreshed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "disconnect_pending": {
+          "name": "disconnect_pending",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "yandex_disk_connections_organization_id_organizations_id_fk": {
+          "name": "yandex_disk_connections_organization_id_organizations_id_fk",
+          "tableFrom": "yandex_disk_connections",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "yandex_disk_connections_organization_uq": {
+          "name": "yandex_disk_connections_organization_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "yandex_disk_connections_scopes_check": {
+          "name": "yandex_disk_connections_scopes_check",
+          "value": "\"yandex_disk_connections\".\"scopes\" = ARRAY['cloud_api:disk.read', 'cloud_api:disk.write']::text[]"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.source_events": {
+      "name": "source_events",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot_id": {
+          "name": "snapshot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "detected_at": {
+          "name": "detected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delivered_at": {
+          "name": "delivered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "closed_at": {
+          "name": "closed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "one_open_stale_event": {
+          "name": "one_open_stale_event",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "notice_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"source_events\".\"kind\" = 'source.stale' and \"source_events\".\"closed_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "event_notice_fk": {
+          "name": "event_notice_fk",
+          "tableFrom": "source_events",
+          "tableTo": "tender_notices",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_snapshot_fk": {
+          "name": "event_snapshot_fk",
+          "tableFrom": "source_events",
+          "tableTo": "source_snapshots",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id",
+            "snapshot_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "notice_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "source_events_snapshot_id_unique": {
+          "name": "source_events_snapshot_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "snapshot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.source_monitoring": {
+      "name": "source_monitoring",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "notice_id": {
+          "name": "notice_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "since": {
+          "name": "since",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_window": {
+          "name": "last_window",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "monitor_notice_fk": {
+          "name": "monitor_notice_fk",
+          "tableFrom": "source_monitoring",
+          "tableTo": "tender_notices",
+          "columnsFrom": [
+            "organization_id",
+            "notice_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "source_monitoring_organization_id_notice_id_unique": {
+          "name": "source_monitoring_organization_id_notice_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "notice_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.worker_health": {
+      "name": "worker_health",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "worker_health_organization_id_organizations_id_fk": {
+          "name": "worker_health_organization_id_organizations_id_fk",
+          "tableFrom": "worker_health",
+          "tableTo": "organizations",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notification_deliveries": {
+      "name": "notification_deliveries",
+      "schema": "",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "varchar(180)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recipient_id": {
+          "name": "recipient_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel": {
+          "name": "channel",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempted_at": {
+          "name": "attempted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "external_id": {
+          "name": "external_id",
+          "type": "varchar(256)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "varchar",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_deliveries_organization_id_recipient_id_organization_members_organization_id_user_id_fk": {
+          "name": "notification_deliveries_organization_id_recipient_id_organization_members_organization_id_user_id_fk",
+          "tableFrom": "notification_deliveries",
+          "tableTo": "organization_members",
+          "columnsFrom": [
+            "organization_id",
+            "recipient_id"
+          ],
+          "columnsTo": [
+            "organization_id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_deliveries_organization_id_event_id_recipient_id_channel_pk": {
+          "name": "notification_deliveries_organization_id_event_id_recipient_id_channel_pk",
+          "columns": [
+            "organization_id",
+            "event_id",
+            "recipient_id",
+            "channel"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.audit_action": {
+      "name": "audit_action",
+      "schema": "public",
+      "values": [
+        "lot.update",
+        "organization.rename",
+        "readiness.override",
+        "disk.connect",
+        "disk.disconnect",
+        "disk.base_update",
+        "document.update"
+      ]
+    },
+    "public.audit_object_type": {
+      "name": "audit_object_type",
+      "schema": "public",
+      "values": [
+        "lot",
+        "organization",
+        "readiness_override",
+        "disk_connection",
+        "document"
+      ]
+    },
+    "public.lot_assessment_executor_role": {
+      "name": "lot_assessment_executor_role",
+      "schema": "public",
+      "values": [
+        "engineer",
+        "specialist"
+      ]
+    },
+    "public.lot_bid_security_status": {
+      "name": "lot_bid_security_status",
+      "schema": "public",
+      "values": [
+        "not_started",
+        "not_required",
+        "bank_guarantee_in_progress",
+        "guarantee_issued",
+        "deposit_transferred"
+      ]
+    },
+    "public.lot_decision": {
+      "name": "lot_decision",
+      "schema": "public",
+      "values": [
+        "participating",
+        "declined",
+        "needs_information"
+      ]
+    },
+    "public.lot_decision_maker_role": {
+      "name": "lot_decision_maker_role",
+      "schema": "public",
+      "values": [
+        "director"
+      ]
+    },
+    "public.lot_document_status": {
+      "name": "lot_document_status",
+      "schema": "public",
+      "values": [
+        "not_checked",
+        "incomplete",
+        "ready"
+      ]
+    },
+    "public.lot_plan_status": {
+      "name": "lot_plan_status",
+      "schema": "public",
+      "values": [
+        "not_generated",
+        "generated"
+      ]
+    },
+    "public.lot_security_method": {
+      "name": "lot_security_method",
+      "schema": "public",
+      "values": [
+        "deposit",
+        "guarantee",
+        "not_required"
+      ]
+    },
+    "public.lot_status": {
+      "name": "lot_status",
+      "schema": "public",
+      "values": [
+        "found",
+        "assessment",
+        "awaiting_decision",
+        "participating",
+        "preparation",
+        "ready",
+        "submitted",
+        "procedure",
+        "won",
+        "lost",
+        "rejected",
+        "contract_signed",
+        "declined",
+        "cancelled",
+        "archived"
+      ]
+    },
+    "public.lot_technical_feasibility": {
+      "name": "lot_technical_feasibility",
+      "schema": "public",
+      "values": [
+        "feasible",
+        "conditional",
+        "not_feasible"
+      ]
+    },
+    "public.tender_law": {
+      "name": "tender_law",
+      "schema": "public",
+      "values": [
+        "44_fz",
+        "223_fz"
+      ]
+    },
+    "public.tender_platform": {
+      "name": "tender_platform",
+      "schema": "public",
+      "values": [
+        "sberbank_ast",
+        "rts_tender",
+        "roseltorg"
+      ]
+    },
+    "public.tender_procedure": {
+      "name": "tender_procedure",
+      "schema": "public",
+      "values": [
+        "electronic_auction",
+        "electronic_request_for_quotations",
+        "electronic_competition"
+      ]
+    },
+    "public.tender_source": {
+      "name": "tender_source",
+      "schema": "public",
+      "values": [
+        "eis",
+        "manual"
+      ]
+    },
+    "public.lot_task_anchor": {
+      "name": "lot_task_anchor",
+      "schema": "public",
+      "values": [
+        "submission",
+        "bid_security",
+        "procedure",
+        "contract_security",
+        "contract_signing"
+      ]
+    },
+    "public.task_duration_basis": {
+      "name": "task_duration_basis",
+      "schema": "public",
+      "values": [
+        "work",
+        "anchor_offset"
+      ]
+    },
+    "public.task_duration_unit": {
+      "name": "task_duration_unit",
+      "schema": "public",
+      "values": [
+        "business_days",
+        "calendar_days",
+        "hours"
+      ]
+    },
+    "public.external_executor_role": {
+      "name": "external_executor_role",
+      "schema": "public",
+      "values": [
+        "specialist",
+        "director",
+        "engineer",
+        "accountant"
+      ]
+    },
+    "public.lot_task_phase": {
+      "name": "lot_task_phase",
+      "schema": "public",
+      "values": [
+        "preliminary",
+        "participation"
+      ]
+    },
+    "public.lot_task_schedule_state": {
+      "name": "lot_task_schedule_state",
+      "schema": "public",
+      "values": [
+        "normal",
+        "due",
+        "critical_insufficient_time",
+        "awaiting_date",
+        "unconfigured",
+        "satisfied_by_dossier"
+      ]
+    },
+    "public.lot_task_status": {
+      "name": "lot_task_status",
+      "schema": "public",
+      "values": [
+        "not_started",
+        "in_progress",
+        "in_review",
+        "done",
+        "needs_correction",
+        "not_participating"
+      ]
+    },
+    "public.dossier_document_type": {
+      "name": "dossier_document_type",
+      "schema": "public",
+      "values": [
+        "registry_extract",
+        "tax_clearance",
+        "charter_documents",
+        "director_appointment",
+        "power_of_attorney",
+        "licenses_sro",
+        "financial_statements",
+        "wage_clearance"
+      ]
+    },
+    "public.lot_checklist_document_status": {
+      "name": "lot_checklist_document_status",
+      "schema": "public",
+      "values": [
+        "not_started",
+        "in_progress",
+        "in_review",
+        "ready",
+        "needs_correction",
+        "not_applicable"
+      ]
+    },
+    "public.lot_document_kind": {
+      "name": "lot_document_kind",
+      "schema": "public",
+      "values": [
+        "lot",
+        "dossier",
+        "special"
+      ]
+    },
+    "public.lot_document_stage": {
+      "name": "lot_document_stage",
+      "schema": "public",
+      "values": [
+        "submission",
+        "contract"
+      ]
+    },
+    "public.organization_role": {
+      "name": "organization_role",
+      "schema": "public",
+      "values": [
+        "specialist"
+      ]
+    },
+    "public.source_change_field": {
+      "name": "source_change_field",
+      "schema": "public",
+      "values": [
+        "title",
+        "customerName",
+        "sourceUrl",
+        "law",
+        "procedure",
+        "platform",
+        "platformUrl",
+        "documentLinks",
+        "changeMarker",
+        "cancelled",
+        "lotNumber",
+        "submissionAt",
+        "procedureAt",
+        "bidSecurityAt",
+        "contractSecurityAt",
+        "contractSigningAt",
+        "bidSecurity",
+        "contractSecurity",
+        "lotPresent"
+      ]
+    },
+    "public.source_change_review_state": {
+      "name": "source_change_review_state",
+      "schema": "public",
+      "values": [
+        "review_required",
+        "reviewed"
+      ]
+    },
+    "public.source_error_code": {
+      "name": "source_error_code",
+      "schema": "public",
+      "values": [
+        "invalid_payload",
+        "not_found",
+        "unavailable",
+        "rate_limited",
+        "denied"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
