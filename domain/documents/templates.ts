@@ -25,6 +25,10 @@ export const externalUrl = boundedText(2048).refine((value) => {
   const url = URL.parse(value);
   return url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
 });
+export const documentUrl = externalUrl.refine((value) => {
+  const url = URL.parse(value);
+  return url && !/[?#]/.test(value) && !/(^|\.)(downloader|uploader)\.disk\.yandex\./i.test(url.hostname);
+});
 const key = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
 const duration = z.object({ unit: z.enum(durationUnits), amount: z.int().min(0) })
   .refine(({ unit, amount }) => amount <= maximumDuration[unit]);

@@ -39,6 +39,8 @@ test("connects separately, links a Disk file through metadata, and revokes conse
   await expect(page.getByText("Подключён", { exact: true })).toBeVisible();
   const region = page.getByRole("region", { name: "Сертификаты, лицензии и СРО" });
   await region.getByRole("link", { name: "Выбрать с Диска" }).click();
+  await expect(page.getByRole("link", { name: "Документы компании", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Выбрать Документы компании" })).toHaveCount(0);
   await page.getByRole("link", { name: "Документы компании", exact: true }).click();
   await page.getByRole("link", { name: "Выбрать лицензия.pdf" }).click();
   const picker = page.getByRole("region", { name: "Файлы и папки" });

@@ -31,7 +31,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
   const lotPlan = connected && lotId && documentId ? await scope.getParticipationPlan(lotId).catch(() => null) : null;
   const lotDocument = lotPlan?.documents.find(({ id }) => id === documentId);
   const path = diskPath.safeParse(query.path).data ?? status?.basePath ?? diskRoot;
-  const selected = diskPath.safeParse(query.selected).data;
+  const requestedSelection = diskPath.safeParse(query.selected).data;
   const offset = typeof query.offset === "string" && /^\d{1,5}$/.test(query.offset) ? Number(query.offset) : 0;
   const browse = connected && query.browse === "1";
   let items: Awaited<ReturnType<typeof disk.list>> | null = null;
@@ -45,6 +45,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
         : "Не получилось открыть папку. Вернитесь в корневую папку или повторите попытку.";
     }
   }
+  const selected = items?.items.find((item) => item.type === "file" && item.path === requestedSelection)?.path;
   const publishedOutcome = typeof query.disk === "string" && Object.hasOwn(outcomes, query.disk) ? outcomes[query.disk] : null;
   function pickerHref(current: string, page = 0, selectedItem?: string) {
     const params = new URLSearchParams({ browse: "1", path: current, offset: String(page) });
@@ -83,7 +84,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Pr
           {item.type === "dir"
             ? <><Folder size={17} aria-hidden="true" /><Link href={pickerHref(item.path)}>{item.name}</Link></>
             : <><FileText size={17} aria-hidden="true" /><span>{item.name}</span></>}
-          {(kind || lotDocument) && <Link href={pickerHref(path, offset, item.path)} aria-label={`Выбрать ${item.name}`}>Выбрать</Link>}
+          {item.type === "file" && (kind || lotDocument) && <Link href={pickerHref(path, offset, item.path)} aria-label={`Выбрать ${item.name}`}>Выбрать</Link>}
         </li>)}</ul>}
       {items && items.items.length === 0 && <p className="section-note">Папка пуста.</p>}
       <div className="dossier-actions section-note">

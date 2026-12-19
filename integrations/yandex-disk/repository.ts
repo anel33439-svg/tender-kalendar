@@ -53,24 +53,32 @@ export function createDiskRepository<Driver extends PgQueryResultHKT>(
     });
   }
 
-  function connect(code: string, consent: { verifier: string; deviceId: string }, now = new Date()) {
-    return transact(async (tx) => {
+  // Commit blocked credentials first so a failed revoke cannot roll back the retry token.
+  async function rejectGrant(id: string): Promise<never> {
+    await disconnect(id);
+    throw new DiskError("permission_mismatch");
+  }
+
+  async function connect(code: string, consent: { verifier: string; deviceId: string }, now = new Date()) {
+    const rejectedId = await transact(async (tx) => {
       const config = configured();
       if (await lockConnection(tx)) throw new DiskError("already_connected");
       const tokens = await exchangeDiskCode(config, code, consent);
       const id = randomUUID();
       await tx.insert(yandexDiskConnections).values({
         id, ...encryptedTokens(id, tokens, now), organizationId: actor.organizationId,
-        deviceId: consent.deviceId, scopes: [...diskScopes], createdAt: now,
+        deviceId: consent.deviceId, scopes: [...diskScopes], createdAt: now, disconnectPending: tokens.scopeMismatch,
       });
+      if (tokens.scopeMismatch) return id;
       await tx.insert(auditLog).values({ ...actor, action: "disk.connect", objectType: "disk_connection", objectId: id });
     });
+    if (rejectedId) await rejectGrant(rejectedId);
   }
 
-  async function disconnect() {
+  async function disconnect(expectedId?: string) {
     const complete = await transact(async (tx) => {
       const row = await lockConnection(tx);
-      if (!row) return true;
+      if (!row || (expectedId && row.id !== expectedId)) return true;
       const config = configured();
       try {
         await revokeDiskToken(config, openToken(row, "access"));
@@ -85,7 +93,12 @@ export function createDiskRepository<Driver extends PgQueryResultHKT>(
     if (!complete) throw new DiskError("revoke_pending");
   }
 
-  async function access(tx: DiskTransaction<Driver>, now: Date) {
+  async function access(now: Date) {
+    const result = await transact((tx) => acquire(tx, now));
+    return typeof result === "string" ? rejectGrant(result) : result;
+  }
+
+  async function acquire(tx: DiskTransaction<Driver>, now: Date) {
     const row = await lockConnection(tx);
     if (!row) throw new DiskError("not_connected");
     if (row.disconnectPending) throw new DiskError("revoke_pending");
@@ -94,19 +107,22 @@ export function createDiskRepository<Driver extends PgQueryResultHKT>(
       return { client: new YandexDiskClient(openToken(row, "access")), row };
     }
     const tokens = await refreshDiskToken(config, openToken(row, "refresh"));
-    await tx.update(yandexDiskConnections).set({ ...encryptedTokens(row.id, tokens, now), refreshedAt: now }).where(filter);
+    await tx.update(yandexDiskConnections).set({
+      ...encryptedTokens(row.id, tokens, now), refreshedAt: now, disconnectPending: tokens.scopeMismatch,
+    }).where(filter);
+    if (tokens.scopeMismatch) return row.id;
     return { client: new YandexDiskClient(tokens.accessToken), row };
   }
 
   async function list(path: string, offset = 0, now = new Date()) {
     const safePath = requireDiskPath(path);
-    const { client } = await transact((tx) => access(tx, now));
+    const { client } = await access(now);
     return client.list(safePath, offset);
   }
 
   async function setBasePath(path: string, now = new Date()) {
     const safePath = requireDiskPath(path);
-    const { client, row } = await transact((tx) => access(tx, now));
+    const { client, row } = await access(now);
     const result = await client.metadata(safePath);
     if (result.type !== "dir") throw new DiskError("invalid_input");
     await transact(async (tx) => {
@@ -119,20 +135,21 @@ export function createDiskRepository<Driver extends PgQueryResultHKT>(
 
   async function reference(path: string, now = new Date()) {
     const safePath = requireDiskPath(path);
-    const { client } = await transact((tx) => access(tx, now));
+    const { client } = await access(now);
     const entry = await client.metadata(safePath);
+    if (entry.type !== "file") throw new DiskError("invalid_input");
     return {
       diskReference: { path: entry.path, resourceId: entry.resourceId },
-      externalUrl: client.getOpenUrl(entry.type === "file" ? diskParent(entry.path) : entry.path),
+      externalUrl: client.getOpenUrl(diskParent(entry.path)),
       version: entry.modified,
     };
   }
 
   async function createTenderFolderStructure(registryNumber: string, lotNumber: string, now = new Date()) {
-    const { client, row } = await transact((tx) => access(tx, now));
+    const { client, row } = await access(now);
     if (!row.basePath) throw new DiskError("invalid_input");
     return client.createTenderFolderStructure(registryNumber, lotNumber, row.basePath);
   }
 
-  return { status, connect, disconnect, list, setBasePath, reference, createTenderFolderStructure };
+  return { status, connect, disconnect: () => disconnect(), list, setBasePath, reference, createTenderFolderStructure };
 }

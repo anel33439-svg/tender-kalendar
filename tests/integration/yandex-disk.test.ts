@@ -148,6 +148,42 @@ describe("organization Disk connection", () => {
     await expect(testDb.privilegedDb.select().from(yandexDiskConnections)).resolves.toEqual([]);
   });
 
+  it.each(["connect", "refresh"])("blocks an unexpected %s grant until revocation succeeds", async (phase) => {
+    const disk = scope.yandexDisk(settings);
+    const connect = () => disk.connect("provider-code", { deviceId: "test-device-id", verifier: "test-verifier" }, now);
+    if (phase === "refresh") {
+      mockToken();
+      await connect();
+    }
+    const grant = { ...tokens, scope: tokens.scope + " login:email", access_token: "unexpected-access", refresh_token: "unexpected-refresh" };
+    server.use(http.post("https://oauth.yandex.com/token", () => HttpResponse.json(grant)),
+      http.post("https://oauth.yandex.com/revoke_token", () => HttpResponse.error()),
+      http.get(diskUrl, () => new HttpResponse(null, { status: 403 })));
+    await expect(phase === "connect" ? connect() : disk.list("disk:/", 0, new Date(now.getTime() + 3600000)))
+      .rejects.toMatchObject({ code: "revoke_pending" });
+    await expect(disk.status()).resolves.toMatchObject({ disconnectPending: true });
+    const [row] = await testDb.privilegedDb.select().from(yandexDiskConnections);
+    expect(JSON.stringify(row)).not.toContain("unexpected-");
+    expect(decryptSecret(settings.key, row.refreshCiphertext, `yandex-disk:${actor.organizationId}:${row.id}:refresh`)).toBe(grant.refresh_token);
+    await expect(disk.list("disk:/", 0, now)).rejects.toMatchObject({ code: "revoke_pending" });
+    server.use(http.post("https://oauth.yandex.com/revoke_token", async ({ request }) =>
+      (await request.formData()).get("access_token") === grant.access_token
+        ? HttpResponse.json({ status: "ok" }) : HttpResponse.error()));
+    await disk.disconnect();
+    expect(await disk.status()).toBeNull();
+  });
+
+  it("allows navigation into directories but rejects directory document references", async () => {
+    mockToken();
+    const disk = scope.yandexDisk(settings);
+    await disk.connect("provider-code", { deviceId: "test-device-id", verifier: "test-verifier" }, now);
+    server.use(http.get(diskUrl, () => HttpResponse.json({
+      path: "disk:/folder", type: "dir", name: "folder", _embedded: { total: 0, items: [] },
+    })));
+    await expect(disk.list("disk:/folder", 0, now)).resolves.toMatchObject({ items: [] });
+    await expect(disk.reference("disk:/folder", now)).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
   it.each(["success", "already-invalid"])("removes ciphertext after confirmed revocation (%s)", async (result) => {
     mockToken();
     const disk = scope.yandexDisk(settings);

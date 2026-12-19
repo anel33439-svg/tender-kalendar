@@ -73,12 +73,9 @@ async function requestTokens(settings: DiskSettings, params: Record<string, stri
   }
   const data = await readDiskJson(response, tokenResponse, 16_000);
   // Yandex omits scope when it grants the entire requested scope. Refreshes inherit it.
-  if (data.scope !== undefined && data.scope.trim().split(/[\s,]+/).sort().join(" ") !== [...diskScopes].sort().join(" ")) {
-    // This device-linked token was issued, but must not remain connected with unexpected rights.
-    await revokeDiskToken(settings, data.access_token);
-    throw new DiskError("permission_mismatch");
-  }
-  return { accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in };
+  const scopeMismatch = data.scope !== undefined &&
+    data.scope.trim().split(/[\s,]+/).sort().join(" ") !== [...diskScopes].sort().join(" ");
+  return { scopeMismatch, accessToken: data.access_token, refreshToken: data.refresh_token, expiresIn: data.expires_in };
 }
 
 export function exchangeDiskCode(settings: DiskSettings, code: string, consent: { verifier: string; deviceId: string }) {

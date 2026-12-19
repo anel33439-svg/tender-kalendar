@@ -161,6 +161,18 @@ describe("lot preparation plans", () => {
     expect(await scope().getLot(id)).toMatchObject({ documentReadiness: "incomplete" });
   });
 
+  it("rejects signed or credential-bearing links for dossier and lot documents", async () => {
+    const { id } = await decisionLot();
+    await scope().transitionLot(id, { to: "participating", occurredAt: now });
+    const plan = await scope().generateParticipationPlan(id, (await template()).id);
+    const proposal = plan.documents.find((entry) => entry.key === "technical_proposal")!;
+    for (const externalUrl of ["https://files.test/a?signature=secret", "https://files.test/a#access_token=secret",
+      "https://user:password@files.test/a", "https://downloader.disk.yandex.ru/disk/signed"]) {
+      await expect(scope().upsertDossierDocument({ type: "tax_clearance", title: "Tax", externalUrl })).rejects.toThrow();
+      await expect(scope().updateLotDocument(id, proposal.id, { externalUrl })).rejects.toThrow();
+    }
+  });
+
   it("requires a confirmed ready package or an auditable reason to submit", async () => {
     const { id } = await decisionLot();
     await scope().transitionLot(id, { to: "participating", occurredAt: now });

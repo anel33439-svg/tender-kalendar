@@ -4,6 +4,8 @@ import { diskSettings } from "@/lib/disk-config";
 import { getEnv } from "@/lib/env";
 import { diskCallbackPath, diskConsentCookie, openDiskConsent } from "@/integrations/yandex-disk/oauth";
 
+import { DiskError } from "@/integrations/yandex-disk/types";
+
 export async function GET(request: NextRequest) {
   const actor = await auth();
   const settings = diskSettings();
@@ -18,7 +20,8 @@ export async function GET(request: NextRequest) {
         outcome = "connected";
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof DiskError && error.code === "revoke_pending") outcome = "retry";
     // Provider error bodies, OAuth parameters and token material never reach the redirect or logs.
   }
   const target = new URL(actor ? "/documents" : "/login", getEnv().APP_URL);

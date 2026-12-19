@@ -13,7 +13,7 @@ import { diskReference } from "../../integrations/yandex-disk/types";
 import { BusinessCalendar, parsePlainDate } from "../calendar/business-calendar";
 import { documentCommentLimit } from "../documents/readiness";
 import {
-  boundedText, defaultProcedureRules, documentStatuses, dossierTypes, executorRoles, externalUrl,
+  boundedText, defaultProcedureRules, documentStatuses, documentUrl, dossierTypes, executorRoles, externalUrl,
   procedureTemplateInput, taskStatuses,
 } from "../documents/templates";
 import type { ProcedureTemplateInput, TaskRule } from "../documents/templates";
@@ -27,7 +27,7 @@ const id = z.uuid();
 const comment = boundedText(documentCommentLimit).nullish();
 const documentPatch = z.object({
   status: z.enum(documentStatuses).optional(),
-  externalUrl: externalUrl.nullish(),
+  externalUrl: documentUrl.nullish(),
   diskReference: diskReference.nullish(),
   comment,
   dossierDocumentId: id.nullish(),
@@ -53,7 +53,7 @@ const dossierInput = z.object({
   id: id.optional(),
   type: z.enum(dossierTypes),
   title: boundedText(250),
-  externalUrl: externalUrl.nullish(),
+  externalUrl: documentUrl.nullish(),
   diskReference: diskReference.nullish(),
   version: boundedText(100).nullish(),
   issuedOn: plainDate.nullish(),
