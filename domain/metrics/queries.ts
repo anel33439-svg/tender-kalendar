@@ -114,9 +114,10 @@ export function createMetrics<Driver extends PgQueryResultHKT>(
           const milestone = milestones.find(([name]) => name === key);
           const task = work.find(t => t.key === key);
           const security = key === "bid_security" || key === "contract_security";
-          const event = security ? records.find(o => o.kind === key && (!o.endedAt || o.endedAt >= due)) : milestone?.[2];
-          // Older security records lack an actual event time.
-          if (security && !event && (task?.status === "done" || (key === "bid_security" &&
+          const intervals = security ? records.filter(o => o.kind === key) : [];
+          const event = security ? intervals.find(o => o.occurredAt <= due && (!o.endedAt || o.endedAt >= due)) : milestone?.[2];
+          // Only legacy confirmations without any observations have unknown timing.
+          if (security && !intervals.length && (task?.status === "done" || (key === "bid_security" &&
             ["guarantee_issued", "deposit_transferred"].includes(lot.bidSecurityStatus)))) return;
           if (!milestone && task?.status === "done" && !task.completedAt) return;
           const completed = milestone ? null : task?.completedAt ?? null;

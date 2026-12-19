@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { organizations, users, organizationMembers, tenderLots } from "../../db/schema";
+import { organizations, users, organizationMembers, lotObservations, tenderLots } from "../../db/schema";
 import { createTestDb } from "../helpers/db";
 
 const organizationId = crypto.randomUUID();
@@ -81,4 +81,28 @@ it.each([8,12])("preserves only pre-cutoff package evidence when dossier changes
   expect((await scope().getParticipationPlan(lotId))?.packageReadyAt).toBeNull();
   await scope().submitLot(lotId, {occurredAt:day(invalidDay), overrideReason:"exception"});
   expect((await january()).ready).toBe(before.ready + Number(invalidDay > 10));
+});
+
+it("counts a revoked security confirmation despite a completed task", async () => {
+  const { lotId, tasks } = await setup(day(10), true);
+  const before = await january();
+  vi.setSystemTime(day(7));
+  const security = tasks.find(task => task.key === "bid_security")!;
+  await scope().updatePlanTask(lotId, security.id, { status: "done", occurredAt: day(7) });
+  expect((await january()).official).toBe(before.official - 1);
+  vi.setSystemTime(day(8));
+  await scope().updateLotReadiness(lotId, { bidSecurityStatus: "not_started" });
+  expect(await january()).toMatchObject({ official: before.official, internal: before.internal });
+});
+
+it.each([true, false])("uses the security interval covering the cutoff, newest inserted first = %s", async newestFirst => {
+  const { lotId } = await setup(day(10), true);
+  const before = await january();
+  const common = { lotId, organizationId, kind: "bid_security" as const };
+  const intervals = [
+    { ...common, occurredAt: day(8), enteredAt: day(9), endedAt: day(11) },
+    { ...common, occurredAt: day(12), enteredAt: day(13), endedAt: null },
+  ];
+  await fixture.privilegedDb.insert(lotObservations).values(newestFirst ? intervals.reverse() : intervals);
+  expect(await january()).toMatchObject({ official: before.official - 1, internal: before.internal - 1 });
 });
