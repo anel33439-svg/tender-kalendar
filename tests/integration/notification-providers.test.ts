@@ -104,6 +104,17 @@ it("acknowledges only after both channels succeed and logs terminal failure with
   expect(max.send).toHaveBeenCalledTimes(3);
 });
 
+it("ends an expired fourth claim with uncertain delivery instead of sending a fifth time", async () => {
+  const store = fixture.db.forOrganization(userId, organizationId).notifications;
+  const claim = (ms: number) => store.queueNotification({ eventId: "crash", now: new Date(+now + ms), channel: "max" });
+  for (let index = 0; index < 4; index++) {
+    expect(await claim(index * 60000)).toMatchObject({ attempts: index + 1, status: "sending" });
+  }
+  expect(await claim(239999)).toMatchObject({ status: "retry" });
+  expect(await claim(240000)).toMatchObject({ status: "failed", attempts: 4, error: "uncertain" });
+  expect(await claim(300000)).toMatchObject({ status: "failed", attempts: 4, error: "uncertain" });
+});
+
 it("uses bound specialist chats, plain messages and safe errors", async () => {
   const request = vi.fn().mockResolvedValueOnce(Response.json({ ok: true, result: { message_id: 123 } }))
     .mockResolvedValueOnce(Response.json({ message: { body: { mid: "mid.123" } } }))

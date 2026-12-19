@@ -6,7 +6,7 @@ import type { SpecialistSession } from "../../lib/auth-config";
 import type { PlanConnection } from "../tenders/plan-repository";
 import { activeLot, sourceFieldLabels } from "../tenders/dashboard";
 import type { createDashboardRepository } from "../tenders/dashboard-repository";
-import { checklistDocumentReadiness, submissionDeadline } from "../tenders/plan";
+import { checklistDocumentReadiness, submissionDeadline, taskDates } from "../tenders/plan";
 import type { NotificationMessage } from "./provider";
 
 type Data = Awaited<ReturnType<ReturnType<typeof createDashboardRepository>["getDashboardData"]>>;
@@ -27,10 +27,16 @@ export function formatMessage(c: Context, timeZone: string, appUrl: string): Not
   ].join("\n") };
 }
 
-function context({ notice, lot }: Data["lots"][number]) {
+type Anchor = Parameters<typeof taskDates>[1];
+const sourceAnchors: Partial<Record<keyof typeof sourceFieldLabels, Anchor>> = {
+  procedureAt: "procedure", bidSecurityAt: "bid_security", bidSecurity: "bid_security",
+  contractSecurityAt: "contract_security", contractSecurity: "contract_security", contractSigningAt: "contract_signing",
+};
+
+function context({ notice, lot }: Data["lots"][number], anchor: Anchor = "submission") {
+  const [official, internal] = taskDates(lot, anchor);
   return { tender: notice.title, lot: [lot.lotNumber, lot.title].filter(Boolean).join(" "),
-    href: "/tenders/" + lot.id, role: roles.specialist, official: lot.sourceSubmissionAt,
-    internal: lot.manualSubmissionAt };
+    href: "/tenders/" + lot.id, role: roles.specialist, official, internal };
 }
 
 export function sourceContext(data: Data, event: typeof sourceEvents.$inferSelect): Context | undefined {
@@ -38,7 +44,7 @@ export function sourceContext(data: Data, event: typeof sourceEvents.$inferSelec
   const lots = data.lots.filter(row => row.notice.id === event.noticeId);
   const row = lots.find(r => r.lot.id === change?.lotId) ?? lots.find(r => activeLot(r.lot)) ?? lots[0];
   if (!row) return;
-  const base = context(row);
+  const base = context(row, change && sourceAnchors[change.field]);
   return { ...base, href: base.href + (change ? "#change-" + change.id : ""),
     action: "Проверить сведения ЕИС",
     risk: event.kind === "source.stale" ? "Источник давно не обновлялся" :
@@ -64,16 +70,20 @@ export function reminderContexts(data: Data, zone: string, now: Date) {
         task.scheduleState === "satisfied_by_dossier" || (task.key === "bid_security" && secured) ||
         (!beforeSubmission && ["submission", "bid_security"].includes(task.anchor))) continue;
       const internal = task.manualDeadlineAt ?? task.internalDeadlineAt;
-      // A later manual deadline supersedes the old computed start until replanning.
-      const postponed = task.manualDeadlineAt && (!task.internalDeadlineAt || task.manualDeadlineAt > task.internalDeadlineAt);
+      // Keep the override visible, but never defer an alert beyond the official limit.
+      const official = task.officialDeadlineAt;
+      const capped = official && (!internal || official <= internal);
+      const effective = capped ? official : internal;
+      const postponed = !capped && task.manualDeadlineAt &&
+        (!task.internalDeadlineAt || task.manualDeadlineAt > task.internalDeadlineAt);
       const start = postponed ? null : task.plannedStartAt;
-      const due = internal && +internal <= near;
+      const due = effective && +effective <= near;
       const begin = task.status === "not_started" && start && start <= now;
       const critical = task.scheduleState === "critical_insufficient_time" && !postponed;
       if (!due && !begin && !critical) continue;
       const reason = task.key === "director_signature" ? "Подпись не подтверждена" :
         task.key.endsWith("_security") ? "Обеспечение не подтверждено" :
-        critical ? "Не хватает времени" : due ? (internal <= now ? "Срок наступил" : "До срока не более суток") : "Пора начать";
+        critical ? "Не хватает времени" : due ? (effective <= now ? "Срок наступил" : "До срока не более суток") : "Пора начать";
       const id = ["task", task.id, due ? "deadline" : "start", start?.getTime(), internal?.getTime(),
         task.officialDeadlineAt?.getTime()].join(":");
       result.set(id, { ...base, action: task.title, risk: reason, role: roles[task.executorRole ?? "specialist"],
@@ -83,12 +93,14 @@ export function reminderContexts(data: Data, zone: string, now: Date) {
       if (!doc.required || doc.lotId !== lot.id || (doc.key === "bid_security" && secured)) continue;
       const contract = doc.stage === "contract";
       if (contract ? lot.status !== "won" : !beforeSubmission) continue;
-      const at = contract ? lot.sourceContractSigningAt ?? lot.manualContractSigningAt : deadline;
+      const anchor = doc.key === "contract_security" || doc.key === "bid_security" ? doc.key :
+        contract ? "contract_signing" : "submission";
+      const [official, internal] = taskDates(lot, anchor);
+      const at = official ?? internal;
       const state = checklistDocumentReadiness(doc, data.dossier, at, zone);
       if (state === "ready" || state === "not_applicable") continue;
       result.set(["doc", doc.id, state, at?.getTime()].join(":"), { ...base, action: "Проверить: " + doc.title,
-        official: contract ? lot.sourceContractSigningAt : base.official,
-        internal: contract ? lot.manualContractSigningAt : base.internal,
+        official, internal,
         risk: state === "expires_before_submission" ? "Документ истечёт до срока" : "Обязательный документ не готов",
         href: base.href + "#doc-" + doc.id });
     }
@@ -97,6 +109,7 @@ export function reminderContexts(data: Data, zone: string, now: Date) {
 }
 
 export type NotificationDelivery = typeof deliveries.$inferSelect;
+const maxAttempts = 4;
 export type NotificationEvent = Pick<NotificationDelivery, "channel" | "eventId"> & { now: Date };
 
 export function createNotificationStore<Driver extends PgQueryResultHKT>(
@@ -113,6 +126,11 @@ export function createNotificationStore<Driver extends PgQueryResultHKT>(
       const [row] = await tx.select().from(deliveries).where(key(event)).for("update");
       if (row.status === "sent" || row.status === "failed") return row;
       if (row.attempts && +now - +row.attemptedAt < 60000) return { ...row, status: "retry" as const };
+      if (row.attempts >= maxAttempts) {
+        const [exhausted] = await tx.update(deliveries).set({ status: "failed", error: "uncertain" })
+          .where(key(event)).returning();
+        return exhausted;
+      }
       const [claimed] = await tx.update(deliveries).set({ status: "sending", attempts: row.attempts + 1,
         attemptedAt: now }).where(key(event)).returning();
       return claimed;
@@ -121,7 +139,7 @@ export function createNotificationStore<Driver extends PgQueryResultHKT>(
   function finish(event: NotificationEvent, attempts: number, externalId: string | null, error: NotificationDelivery["error"]) {
     return scoped(async tx => {
       const [row] = await tx.update(deliveries).set({ externalId, error,
-        status: !error ? "sent" : error === "rejected" || attempts >= 4 ? "failed" : "retry" })
+        status: !error ? "sent" : error === "rejected" || attempts >= maxAttempts ? "failed" : "retry" })
         .where(and(key(event), eq(deliveries.attempts, attempts), eq(deliveries.status, "sending"))).returning();
       return row;
     });

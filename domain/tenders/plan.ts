@@ -22,7 +22,7 @@ export interface FeasibilityResult {
 
 export const submissionDeadline = (lot: TenderLot) => lot.sourceSubmissionAt ?? lot.manualSubmissionAt;
 
-function taskDates(lot: TenderLot, anchor: TaskRule["anchor"]): [official: Date | null, manual: Date | null] {
+export function taskDates(lot: TenderLot, anchor: TaskRule["anchor"]): [official: Date | null, manual: Date | null] {
   switch (anchor) {
     case "submission": return [lot.sourceSubmissionAt, lot.manualSubmissionAt];
     case "bid_security": {
