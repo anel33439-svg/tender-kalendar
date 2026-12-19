@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { auditLog, lotParticipationPlans, lotStatusHistory, lotTasks, organizations, pilotSettings,
+import { auditLog, lotObservations, lotParticipationPlans, lotStatusHistory, lotTasks, organizations, pilotSettings,
   sourceChanges, sourceSnapshots, tenderLots } from "../../db/schema";
 import type { SpecialistSession } from "../../lib/auth-config";
 import type { PlanConnection } from "../tenders/plan-repository";
@@ -59,21 +59,33 @@ export function createMetrics<Driver extends PgQueryResultHKT>(
       const plans = await tx.select().from(lotParticipationPlans).where(eq(lotParticipationPlans.organizationId, organizationId));
       const tasks = await tx.select().from(lotTasks).where(eq(lotTasks.organizationId, organizationId));
       const history = await tx.select().from(lotStatusHistory).where(eq(lotStatusHistory.organizationId, organizationId));
-      const changes = await tx.select({ snapshot: sourceSnapshots.payload, detectedAt: sourceChanges.detectedAt,
+      const observations = await tx.select().from(lotObservations).where(eq(lotObservations.organizationId, organizationId));
+      const changes = await tx.select({ lotId: sourceChanges.lotId, field: sourceChanges.field, newValue: sourceChanges.newValue,
+        snapshot: sourceSnapshots.payload, detectedAt: sourceChanges.detectedAt,
         reviewedAt: sourceChanges.reviewedAt }).from(sourceChanges).innerJoin(sourceSnapshots,
         and(eq(sourceSnapshots.organizationId, organizationId), eq(sourceSnapshots.id, sourceChanges.snapshotId)))
         .where(eq(sourceChanges.organizationId, organizationId));
       const deadlines: PilotReportInput["deadlines"] = [];
       const packages: PilotReportInput["packages"] = [];
       const reasons: PilotReportInput["reasons"] = [];
-      for (const { toStatus, reason, enteredAt } of history) {
+      for (const { toStatus, reason, enteredAt, incompletePackage } of history) {
         if (toStatus === "declined" || toStatus === "rejected")
-          reasons.push({ kind: toStatus, reason: reason ?? "", enteredAt });
+          reasons.push({ kind: toStatus, reason: reason ?? "", enteredAt, incompletePackage });
+      }
+      for (const { kind, reason, enteredAt, incompletePackage } of observations) {
+        if (kind === "returned") reasons.push({ kind, reason: reason ?? "", enteredAt, incompletePackage });
       }
       for (const lot of lots) {
         const events = history.filter(e => e.lotId === lot.id);
-        if (!lot.sourceListed || events.some(e => ["cancelled", "declined"].includes(e.toStatus)) ||
-          ["cancelled","declined"].includes(lot.status)) continue;
+        const records = observations.filter(o => o.lotId === lot.id);
+        const listings = changes.filter(c => c.lotId === lot.id && c.field === "lotPresent")
+          .sort((a,b) => +a.detectedAt - +b.detectedAt);
+        const closed = events.find(e => ["cancelled", "declined"].includes(e.toStatus));
+        function eligible(due: Date) {
+          if (closed ? closed.occurredAt <= due : ["cancelled", "declined"].includes(lot.status)) return false;
+          const listing = listings.findLast(c => c.detectedAt <= due);
+          return listing ? listing.newValue === true : listings.length ? listings[0].newValue === false : lot.sourceListed;
+        }
         const plan = plans.find(p => p.lotId === lot.id);
         const work = tasks.filter(t => t.lotId === lot.id && t.status !== "not_participating" &&
           t.scheduleState !== "satisfied_by_dossier");
@@ -85,7 +97,11 @@ export function createMetrics<Driver extends PgQueryResultHKT>(
         const application = work.find(t => t.key === "application");
         const packageDue = application?.manualDeadlineAt ?? application?.internalDeadlineAt ??
           lot.manualSubmissionAt ?? lot.sourceSubmissionAt;
-        if (participating && packageDue) packages.push({ due: packageDue, readyAt: plan?.packageReadyAt ?? null });
+        if (participating && packageDue && eligible(packageDue)) {
+          const interval = records.find(o => o.kind === "ready_interval" && o.occurredAt < packageDue &&
+            o.endedAt && o.endedAt >= packageDue);
+          packages.push({ due: packageDue, readyAt: interval?.occurredAt ?? plan?.packageReadyAt ?? null });
+        }
         const milestones = [
           ["application", lot.sourceSubmissionAt, submitted, participating],
           ["procedure", lot.sourceProcedureAt, events.find(e => e.toStatus === "procedure"), submitted],
@@ -93,26 +109,28 @@ export function createMetrics<Driver extends PgQueryResultHKT>(
           ["bid_security", lot.sourceBidSecurityAt, null, participating && lot.bidSecurityStatus !== "not_required"],
           ["contract_security", lot.sourceContractSecurityAt, null, won],
         ] as const;
-        for (const [key, due, event, applicable] of milestones) {
-          if (!due || !applicable) continue;
+        function addDeadline(kind: "official" | "internal", due: Date, key: string) {
+          if (!eligible(due)) return;
+          const milestone = milestones.find(([name]) => name === key);
           const task = work.find(t => t.key === key);
-          if (!event && task?.status === "done" && !task.completedAt) continue;
-          if (key === "bid_security" && !task?.completedAt &&
-            ["guarantee_issued", "deposit_transferred"].includes(lot.bidSecurityStatus)) continue;
-          const completed = task?.completedAt ?? null;
-          deadlines.push({ kind: "official", due, occurredAt: event?.occurredAt ?? completed,
+          const security = key === "bid_security" || key === "contract_security";
+          const event = security ? records.find(o => o.kind === key && (!o.endedAt || o.endedAt >= due)) : milestone?.[2];
+          // Older security records lack an actual event time.
+          if (security && !event && (task?.status === "done" || (key === "bid_security" &&
+            ["guarantee_issued", "deposit_transferred"].includes(lot.bidSecurityStatus)))) return;
+          if (!milestone && task?.status === "done" && !task.completedAt) return;
+          const completed = milestone ? null : task?.completedAt ?? null;
+          deadlines.push({ kind, due, entryId: event?.id ?? task?.id, occurredAt: event?.occurredAt ?? completed,
             enteredAt: event?.enteredAt ?? completed });
+        }
+        for (const [key, due, , applicable] of milestones) {
+          if (due && applicable) addDeadline("official", due, key);
         }
         for (const task of work) {
           if ((!won && task.anchor.startsWith("contract")) || (task.anchor === "procedure" && !submitted) ||
             (task.key === "bid_security" && lot.bidSecurityStatus === "not_required")) continue;
-          if (task.key === "bid_security" && !task.completedAt &&
-            ["guarantee_issued", "deposit_transferred"].includes(lot.bidSecurityStatus)) continue;
           const due = task.manualDeadlineAt ?? task.internalDeadlineAt;
-          const event = milestones.find(([key]) => key === task.key)?.[2];
-          if (!due || (!event && task.status === "done" && !task.completedAt)) continue;
-          deadlines.push({ kind: "internal", due, occurredAt: event?.occurredAt ?? task.completedAt,
-            enteredAt: event?.enteredAt ?? task.completedAt });
+          if (due) addDeadline("internal", due, task.key);
         }
       }
       const dates = [...history.map(e => e.enteredAt), ...changes.map(c => c.detectedAt),

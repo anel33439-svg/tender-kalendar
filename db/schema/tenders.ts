@@ -129,6 +129,7 @@ export const lotStatusHistory = pgTable("lot_status_history", {
   organizationId: uuid("organization_id").notNull().references(() => organizations.id),
   lotId: uuid("lot_id").notNull(),
   fromStatus: lotStatus("from_status").notNull(),
+  incompletePackage: boolean("incomplete_package"),
   toStatus: lotStatus("to_status").notNull(),
   recordedByUserId: uuid("recorded_by_user_id").notNull(),
   occurredAt: instant("occurred_at").notNull(),
@@ -143,4 +144,23 @@ export const lotStatusHistory = pgTable("lot_status_history", {
   index("lot_status_history_organization_lot_idx").on(table.organizationId, table.lotId),
   check("lot_status_history_outcome_reason_check", sql`${table.toStatus} not in ('declined', 'rejected')
     or (${table.reason} is not null and ${table.reason} ~ '[^[:space:]]')`),
+]);
+
+export const observationKind = pgEnum("observation_kind", [
+  "ready_interval", "returned", "bid_security", "contract_security",
+]);
+export const lotObservations = pgTable("lot_observations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id").notNull(),
+  lotId: uuid("lot_id").notNull(),
+  kind: observationKind("kind").notNull(),
+  occurredAt: instant("occurred_at").notNull(),
+  enteredAt: instant("entered_at").notNull().defaultNow(),
+  endedAt: instant("ended_at"),
+  incompletePackage: boolean("incomplete_package"),
+  reason: varchar("reason", { length: maxReasonLength }),
+}, table => [
+  foreignKey({ name: "lot_observations_lot_fk", columns: [table.organizationId, table.lotId],
+    foreignColumns: [tenderLots.organizationId, tenderLots.id] }),
+  index("lot_observations_lot_idx").on(table.organizationId, table.lotId),
 ]);

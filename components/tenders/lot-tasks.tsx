@@ -38,6 +38,10 @@ export function LotTasks({ lotId, tasks, editable, zone }: { lotId: string; task
                       {Object.entries(taskLabels).filter(([key]) => key !== "not_participating").map(([key, text]) =>
                         <option key={key} value={key}>{text}</option>)}
                     </select></label>
+                    {["contract_security", "bid_security"].includes(task.key) &&
+                      <label className="field">Фактическое время обеспечения (если выполнено ранее)
+                        <input type="datetime-local" name="occurred" />
+                      </label>}
                     <label className="field">Роль<select name="role" defaultValue={task.executorRole ?? ""}>
                       <option value="">Не назначена</option>
                       {Object.entries(executorLabels).filter(([key]) => key !== "bank" && key !== "other")

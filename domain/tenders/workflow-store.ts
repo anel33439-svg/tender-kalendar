@@ -14,7 +14,7 @@ export async function recordLotTransition<Driver extends PgQueryResultHKT>(
   const { organizationId, userId } = actor;
   const { to, occurredAt, reason, decision } = transition;
   const record = { organizationId, lotId, recordedByUserId: userId, occurredAt, reason };
-  await tx.insert(lotStatusHistory).values({ ...record, fromStatus, toStatus: to });
+  await tx.insert(lotStatusHistory).values({ ...record, fromStatus, toStatus: to, incompletePackage: transition.incompletePackage });
   if (decision) await tx.insert(lotDecisions).values({ ...record, decision });
   await tx.insert(auditLog).values({
     organizationId, userId, action: "lot.update", objectType: "lot", objectId: lotId,

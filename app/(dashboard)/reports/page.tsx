@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { dashboardAccess } from "@/lib/dashboard-access";
-import { keys, labels, monthOf } from "@/domain/metrics/report";
+import { keys, labels, monthOf, outcomeLabel } from "@/domain/metrics/report";
 import { PilotTable } from "@/components/reports/pilot-table";
 
 async function saveBaseline(data: FormData) {
@@ -25,7 +25,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     <p>{report.imported ? "Первый месяц сравнивается с историческими данными." :
       "Первый месяц формирует базу. Сравнение начинается со второго месяца."}</p>
     <PilotTable report={report} />
-    <p className="subtle">Прочерк означает отсутствие данных. Срок пропущен, если событие или его запись произошли позже.
+    <p className="subtle">Прочерк означает отсутствие данных. Пропуски определяются по фактическому времени события. Поздний ввод учтён отдельно.
       Готовность учитывает лоты с наступившим внутренним сроком подачи. Время обнаружения отсчитывается от обновления извещения.</p>
     <details className="panel context-panel" open={Boolean(query.error)}>
       <summary>Исторические данные</summary>
@@ -39,10 +39,9 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         <button className="button">Сохранить базу</button>
       </form>
     </details>
-    <section className="panel context-panel"><h2>Причины отказов и отклонений</h2>
+    <section className="panel context-panel"><h2>Причины отказов, возвратов и отклонений</h2>
       {!report.months.some(m => m.reasons.length) && <p>Нет записей за период</p>}
-      {report.months.map(m => m.reasons.map((r,i) => <p key={m.month + i}>{m.month} · {r.kind === "declined" ?
-        "Отказ" : "Отклонение"} · {r.reason}</p>))}
+      {report.months.map(m => m.reasons.map((r,i) => <p key={m.month + i}>{m.month} · {outcomeLabel(r)} · {r.reason}</p>))}
     </section>
   </div>;
 }

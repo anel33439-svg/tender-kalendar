@@ -12,6 +12,17 @@ const mainActions = {
   rejected: ["archived", "Архивировать"], contract_signed: ["archived", "Архивировать"], archived: null,
 } as const;
 
+function OutcomeFields({ label }: { label: string }) {
+  return <>
+    <label className="field">Категория причины<select name="category" required defaultValue="">
+      <option value="" disabled>Выберите причину</option>
+      <option value="incomplete">Неполный пакет документов</option><option value="other">Другая причина</option>
+    </select></label>
+    <label className="field">Причина {label}<input name="reason" maxLength={1000} required /></label>
+    <label className="field">Фактическое время {label}<input type="datetime-local" name="occurred" required /></label>
+  </>;
+}
+
 export function LotWorkflow({ lot, ready, zone }: { lot: TenderLot; ready: boolean; zone: string }) {
   const primary = mainActions[lot.status];
   const needsOverride = !ready && ["ready", "preparation"].includes(lot.status);
@@ -65,13 +76,19 @@ export function LotWorkflow({ lot, ready, zone }: { lot: TenderLot; ready: boole
               </ActionForm>
             </>
           )}
+          {["submitted", "procedure"].includes(lot.status) && (
+            <ActionForm action={changeLot.bind(null, lot.id, "returned")} className="stack-form">
+              <OutcomeFields label="возврата" />
+              <button className="button">Зафиксировать возврат</button>
+            </ActionForm>
+          )}
           {lot.status === "procedure" && (
             <>
               <ActionForm action={changeLot.bind(null, lot.id, "lost")} className="stack-form">
                 <button className="button">Зафиксировать проигрыш</button>
               </ActionForm>
               <ActionForm action={changeLot.bind(null, lot.id, "rejected")} className="stack-form">
-                <label className="field">Причина отклонения<input name="reason" maxLength={1000} required /></label>
+                <OutcomeFields label="отклонения" />
                 <button className="button">Зафиксировать отклонение</button>
               </ActionForm>
             </>

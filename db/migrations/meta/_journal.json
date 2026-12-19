@@ -113,6 +113,13 @@
       "when": 1797667062907,
       "tag": "0015_pilot_metrics",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797667917550,
+      "tag": "0016_lot_observations",
+      "breakpoints": true
     }
   ]
 }

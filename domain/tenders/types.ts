@@ -39,4 +39,5 @@ export interface LotTransition {
   to: LotStatus;
   occurredAt: Date;
   reason?: string | null;
+  incompletePackage?: boolean;
 }

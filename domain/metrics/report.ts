@@ -2,7 +2,8 @@ import { Temporal } from "@js-temporal/polyfill";
 
 export const labels = {
   official: "Пропущено официальных сроков", internal: "Пропущено внутренних сроков",
-  lateEntries: "Из них внесено с опозданием", incomplete: "Отклонено из-за неполного пакета",
+  lateEntries: "Вовремя выполнено, поздно внесено", incomplete: "Возвраты и отклонения из-за неполного пакета",
+  returned: "Возвратов",
   detection: "Обнаружение, медиана в минутах", reaction: "Реакция, медиана в минутах",
   ready: "Пакет готов заранее", total: "Лотов со сроком подачи", critical: "Сразу критичных задач",
   declined: "Отказов от участия", rejected: "Отклонений",
@@ -15,9 +16,9 @@ export interface PilotReportInput {
   firstMonth: string;
   now: Date;
   baseline?: Baseline | null;
-  deadlines: { kind: "official" | "internal"; due: Date; occurredAt: Date | null; enteredAt: Date | null }[];
+  deadlines: { entryId?: string; kind: "official" | "internal"; due: Date; occurredAt: Date | null; enteredAt: Date | null }[];
   changes: { publishedAt: Date; detectedAt: Date; reviewedAt: Date | null }[];
-  reasons: { kind: "declined" | "rejected"; reason: string; enteredAt: Date }[];
+  reasons: { kind: "declined" | "rejected" | "returned"; reason: string; enteredAt: Date; incompletePackage?: boolean | null }[];
   tasks: { createdAt: Date | null; initiallyCritical: boolean | null }[];
   packages: { due: Date; readyAt: Date | null }[];
 }
@@ -33,12 +34,18 @@ function median(deltas: number[]) {
 export async function buildPilotReport(input: PilotReportInput): Promise<PilotReport> {
   const months: Month[] = [];
   const current = monthOf(input.now, input.timezone);
+  const delayed = new Map<string | number, Date>();
+  input.deadlines.forEach((d, index) => {
+    if (!d.occurredAt || d.occurredAt > d.due || !d.enteredAt || d.enteredAt <= d.due || d.enteredAt > input.now) return;
+    const id = d.entryId ?? index;
+    if (!delayed.has(id) || d.due < delayed.get(id)!) delayed.set(id, d.due);
+  });
   for (let cursor = Temporal.PlainYearMonth.from(input.firstMonth); cursor.toString() <= current;
     cursor = cursor.add({ months: 1 })) {
     const month = cursor.toString();
     const within = (date: Date) => date <= input.now && monthOf(date, input.timezone) === month;
     const missed = input.deadlines.filter(d => within(d.due) &&
-      (!d.occurredAt || !d.enteredAt || d.occurredAt > d.due || d.enteredAt > d.due));
+      (!d.occurredAt || d.occurredAt > d.due));
     const changes = input.changes.filter(c => within(c.detectedAt));
     const packages = input.packages.filter(p => within(p.due));
     const reasons = input.reasons.filter(r => within(r.enteredAt));
@@ -46,20 +53,21 @@ export async function buildPilotReport(input: PilotReportInput): Promise<PilotRe
     months.push({ month, reasons,
       official: missed.filter(d => d.kind === "official").length,
       internal: missed.filter(d => d.kind === "internal").length,
-      lateEntries: missed.filter(d => d.occurredAt && d.occurredAt <= d.due && d.enteredAt && d.enteredAt > d.due).length,
+      lateEntries: [...delayed.values()].filter(within).length,
       detection: median(changes.map(c => +c.detectedAt - +c.publishedAt)),
       reaction: median(changes.flatMap(c => c.reviewedAt && c.reviewedAt <= input.now ? [+c.reviewedAt - +c.detectedAt] : [])),
       ready: packages.filter(p => p.readyAt && p.readyAt < p.due).length, total: packages.length,
       critical: input.tasks.filter(t => t.createdAt && within(t.createdAt) && t.initiallyCritical).length,
-      declined: reasons.length - rejected.length, rejected: rejected.length,
-      incomplete: rejected.filter(r => /неполн[а-яё]*\s+(пакет|комплект)/iu.test(r.reason)).length,
+      declined: reasons.filter(r => r.kind === "declined").length, rejected: rejected.length,
+      returned: reasons.filter(r => r.kind === "returned").length,
+      incomplete: reasons.filter(r => r.kind !== "declined" && r.incompletePackage === true).length,
     });
   }
   if (!months.length) throw new RangeError("Invalid pilot period");
   return { months, baseline: input.baseline ?? months[0], imported: Boolean(input.baseline),
     comparison: months[input.baseline ? 0 : 1] };
 }
-type Month = Record<Key, number | null> & { month: string; reasons: PilotReportInput["reasons"] };
+type Month = Record<Exclude<Key, "detection" | "reaction">, number> & Record<"detection" | "reaction", number | null> & { month: string; reasons: PilotReportInput["reasons"] };
 export interface PilotReport {
   months: Month[];
   baseline: Baseline | Month;
@@ -76,9 +84,15 @@ export function rows(report: PilotReport) {
       c.ready + " / " + c.total + " (" + Math.round(c.ready / c.total * 100) + "%)" : "—")],
   ];
 }
+export function outcomeLabel(r: PilotReportInput["reasons"][number]) {
+  if (r.kind === "declined") return "Отказ";
+  return (r.kind === "returned" ? "Возврат" : "Отклонение") + " · " +
+    (r.incompletePackage == null ? "категория неизвестна" : r.incompletePackage ? "неполный пакет" : "иная причина");
+}
+
 export function reportCsv(report: PilotReport) {
   const data = [...rows(report), [], ["Месяц", "Решение", "Причина"],
-    ...report.months.flatMap(m => m.reasons.map(r => [m.month, r.kind === "declined" ? "Отказ" : "Отклонение", r.reason]))];
+    ...report.months.flatMap(m => m.reasons.map(r => [m.month, outcomeLabel(r), r.reason]))];
   return "\uFEFF" + data.map(row => row.map(value => {
     const safe = /^[\s\p{Cf}]*[=+@\-＝＋－＠]|^[\t\r\n]/u.test(value) ? "'" + value : value;
     return '"' + safe.replaceAll('"', '""') + '"';

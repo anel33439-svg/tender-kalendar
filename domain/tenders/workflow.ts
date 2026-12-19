@@ -28,6 +28,7 @@ const transitionsWithDecision: Partial<Record<LotStatus, DecisionKind>> = {
 const transitionInput = z.object({
   to: z.enum(lotStatuses),
   occurredAt: z.date(),
+  incompletePackage: z.boolean().optional(),
   reason: z.string().trim().max(maxReasonLength).refine((reason) => !reason.includes("\0")).nullish(),
 });
 
@@ -60,5 +61,5 @@ export function resolveLotTransition(from: LotStatus, transition: LotTransition)
     throw new TenderWorkflowError("reason_required");
   }
   const decision = from === "awaiting_decision" ? transitionsWithDecision[to] ?? null : null;
-  return { to, occurredAt, reason, decision };
+  return { to, occurredAt, reason, decision, incompletePackage: to === "rejected" ? parsed.data.incompletePackage : undefined };
 }

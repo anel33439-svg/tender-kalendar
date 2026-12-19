@@ -4,6 +4,7 @@ import { businessCalendarDays, organizations } from "../../db/schema";
 import { lotTaskDependencies, lotTasks } from "../../db/schema/tasks";
 import { BusinessCalendar } from "../calendar/business-calendar";
 import type { TaskRule } from "../documents/templates";
+import { observeReadiness } from "../tenders/observations";
 import { scheduleTasks } from "../tenders/plan";
 import type { PlanConnection } from "../tenders/plan-repository";
 import type { TenderLot } from "../tenders/types";
@@ -19,6 +20,9 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   if (!source.submissionChanged && tasks.every((task) => !isPending(task))) return [];
   const [organization] = await tx.select({ timezone: organizations.timezone }).from(organizations)
     .where(eq(organizations.id, lot.organizationId));
+  if (source.submissionChanged && ["participating", "preparation", "ready"].includes(lot.status)) {
+    await observeReadiness(tx, lot, organization.timezone, now);
+  }
   const days = await tx.select().from(businessCalendarDays)
     .where(eq(businessCalendarDays.organizationId, lot.organizationId));
   const calendar = new BusinessCalendar(organization.timezone, days);

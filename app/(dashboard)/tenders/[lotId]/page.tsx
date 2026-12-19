@@ -154,6 +154,9 @@ export default async function LotPage({ params }: { params: Promise<{ lotId: str
                 <label className="field">Состояние обеспечения<select name="status" defaultValue={lot.bidSecurityStatus}>
                   {Object.entries(securityLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
                 </select></label>
+                <label className="field">Фактическое время обеспечения (если выполнено ранее)
+                  <input type="datetime-local" name="occurred" />
+                </label>
                 <button className="button">Сохранить обеспечение</button>
               </ActionForm>
             ) : <p>{securityLabels[lot.bidSecurityStatus]}</p>}

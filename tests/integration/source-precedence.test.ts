@@ -204,6 +204,23 @@ describe("EIS snapshots and official deadlines", () => {
       .toEqual([expect.objectContaining({ toStatus: "assessment" })]);
   });
 
+  it("retains expired deadlines and package denominator after delisting", async () => {
+    const { notice, snapshot } = await importNotice("1000000000000000135");
+    const [lot] = (await scope().getSourceState(notice.id)).lots;
+    for (const to of ["assessment", "awaiting_decision", "participating"] as const) {
+      await scope().transitionLot(lot.id, { to, occurredAt: now });
+    }
+    const template = (await scope().listProcedureTemplates()).find(t => t.procedure === "electronic_auction")!;
+    await scope().generateParticipationPlan(lot.id, template.id, now);
+    const august = async () => (await scope().metrics.report(new Date("2027-01-01"))).months.find(m => m.month === "2026-08")!;
+    const before = await august();
+    expect(before.official).toBeGreaterThan(0);
+    const detectedAt = new Date("2026-09-03T10:00:00Z");
+    await scope().applySourceChanges({ noticeId: notice.id, detectedAt, snapshot: { id:"replaced",
+      notice: { ...snapshot.notice, updatedAt: detectedAt.toISOString(), lots: [{ ...snapshot.notice.lots[0], sourceLotId:"new" }] } } });
+    expect(await august()).toMatchObject({ official:before.official, total:before.total });
+  });
+
   it.each([false, true])("restores a tax task when a deadline extension invalidates a reusable certificate (prior task: %s)",
     async (priorTask) => {
       const { notice, snapshot } = await importNotice(priorTask ? "1000000000000000009" : "1000000000000000008");
@@ -224,6 +241,12 @@ describe("EIS snapshots and official deadlines", () => {
         }
         const template = (await scope().listProcedureTemplates()).find((item) => item.procedure === "electronic_auction")!;
         const plan = await scope().generateParticipationPlan(lot.id, template.id, initialNow);
+        for (const doc of plan.documents.filter(d => d.stage === "submission")) {
+          await scope().updateLotDocument(lot.id, doc.id, doc.key === "tax_clearance" ? { dossierDocumentId: certificate.id } :
+            {status: "not_applicable", comment: "fixture"});
+        }
+        await scope().confirmLotChecklist(lot.id);
+        expect((await scope().getParticipationPlan(lot.id))!.packageReadyAt).toBeInstanceOf(Date);
         const initialTask = plan.tasks.find((task) => task.key === "tax_certificate");
         if (priorTask) expect(initialTask).toMatchObject({ id: existingId, scheduleState: "satisfied_by_dossier" });
         else expect(initialTask).toBeUndefined();
@@ -231,6 +254,7 @@ describe("EIS snapshots and official deadlines", () => {
         const extended = { id: "extended", notice: { ...snapshot.notice, updatedAt: detectedAt.toISOString(),
           lots: [{ ...snapshot.notice.lots[0], submissionAt: "2026-09-02T08:00:00Z" }] } };
         const applied = await scope().applySourceChanges({ noticeId: notice.id, snapshot: extended, detectedAt });
+        expect((await scope().getParticipationPlan(lot.id))!.packageReadyAt).toBeNull();
         const tasks = (await scope().getParticipationPlan(lot.id))!.tasks.filter((task) => task.key === "tax_certificate");
         expect(tasks).toEqual([expect.objectContaining({
           ...(priorTask ? { id: existingId, comment: "Acquisition started", status: "in_progress" } : { status: "not_started" }),

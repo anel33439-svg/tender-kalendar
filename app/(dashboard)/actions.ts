@@ -112,8 +112,16 @@ export async function changeLot(lotId: string, operation: string, _previous: Sta
         });
         break;
       }
+      case "returned":
+        await scope.recordReturn(lotId, {
+          occurredAt: localInstant(value(form, "occurred"), organization.timezone) ?? new Date(),
+          incompletePackage: z.enum(["incomplete", "other"]).parse(value(form, "category")) === "incomplete",
+          reason: value(form, "reason"),
+        });
+        break;
       case "security":
         await scope.updateLotReadiness(lotId, {
+          occurredAt: localInstant(value(form, "occurred"), organization.timezone) ?? new Date(),
           bidSecurityStatus: z.enum(lotBidSecurityStatuses).parse(value(form, "status")),
         });
         break;
@@ -126,6 +134,8 @@ export async function changeLot(lotId: string, operation: string, _previous: Sta
       default:
         await scope.transitionLot(lotId, {
           to: z.enum(lotStatuses).parse(operation),
+          incompletePackage: operation === "rejected" ?
+            z.enum(["incomplete", "other"]).parse(value(form, "category")) === "incomplete" : undefined,
           occurredAt: localInstant(value(form, "occurred"), organization.timezone) ?? new Date(),
           reason: optional(form, "reason"),
         });
@@ -156,6 +166,7 @@ export async function saveTask(lotId: string, taskId: string, _previous: State, 
   try {
     const role = optional(form, "role");
     await scope.updatePlanTask(lotId, taskId, {
+      occurredAt: localInstant(value(form, "occurred"), organization.timezone) ?? undefined,
       status: z.enum(taskStatuses).exclude(["not_participating"]).parse(value(form, "status")),
       executorRole: role ? z.enum(executorRoles).parse(role) : null,
       executorLabel: optional(form, "executor"), comment: optional(form, "comment"),
