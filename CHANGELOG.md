@@ -22,3 +22,8 @@
 - Stale delivery completion is handled without TypeError or overwriting a newer receipt; expired local HTTP queue entries do not start a request.
 - Added sanitized operational diagnostics, common input validation, domain milestone definitions and named timing/retry policies.
 - Regression coverage added to unit, integration and existing browser suites. PGlite/mocks do not certify native PostgreSQL concurrency or live providers; production/live EIS remains NO-GO under the runbook.
+
+## 2026-12-23 — deployment templates
+
+- Added Nginx TLS proxy and separate hardened systemd services for web and worker.
+- Moved tsx to runtime dependencies so the worker starts after a production-only install. Added build/migration/runtime instructions; no server deployment performed.
