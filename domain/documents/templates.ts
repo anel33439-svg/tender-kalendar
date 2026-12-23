@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { defaultLeadTimes, maximumDuration } from "../calendar/schedule";
+import { boundedText, externalUrl } from "../shared/validation";
+export { boundedText, externalUrl } from "../shared/validation";
 
 export const lotDocumentTypes = [
   "application", "technical_proposal", "price_proposal", "participant_questionnaire",
@@ -20,11 +22,6 @@ export const durationUnits = ["business_days", "calendar_days", "hours"] as cons
 export const durationBases = ["work", "anchor_offset"] as const;
 export const documentStages = ["submission", "contract"] as const;
 
-export const boundedText = (max: number) => z.string().trim().min(1).max(max).refine((text) => !text.includes("\0"));
-export const externalUrl = boundedText(2048).refine((value) => {
-  const url = URL.parse(value);
-  return url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password;
-});
 export const documentUrl = externalUrl.refine((value) => {
   const url = URL.parse(value);
   return url && !/[?#]/.test(value) && !/(^|\.)(downloader|uploader)\.disk\.yandex\./i.test(url.hostname);

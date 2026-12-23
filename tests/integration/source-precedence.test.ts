@@ -67,7 +67,8 @@ describe("EIS snapshots and official deadlines", () => {
     expect(await scope().getLot(lot.id)).toMatchObject({ sourceSubmissionAt: new Date("2026-09-02T08:00:00Z") });
     const after = await scope().getParticipationPlan(lot.id);
     expect(after?.tasks.find((item) => item.id === technical.id)).toMatchObject({
-      officialDeadlineAt: new Date("2026-09-02T08:00:00Z"), plannedStartAt: new Date("2026-08-24T08:00:00Z"),
+      // Seven business days before the preserved manual deadline, not the extended source date.
+      officialDeadlineAt: new Date("2026-09-02T08:00:00Z"), plannedStartAt: new Date("2026-08-13T08:00:00Z"),
       manualDeadlineAt, executorLabel: "Engineering", comment: "Check attachment",
     });
     expect(after?.tasks.find((item) => item.id === finished.id)).toMatchObject({

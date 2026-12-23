@@ -9,20 +9,13 @@ import {
   assessmentExecutorRoles, lotBidSecurityStatuses, lotStatuses, securityMethods,
   technicalFeasibilities, tenderLaws, tenderPlatforms, tenderProcedures,
 } from "@/domain/tenders/types";
-import { lotMilestones } from "@/components/tenders/labels";
+import { lotMilestones } from "@/domain/tenders/milestones";
 import { documentStatuses, executorRoles, taskStatuses } from "@/domain/documents/templates";
 import { TenderWorkflowError } from "@/domain/tenders/workflow";
+import { actionError as describe } from "@/lib/action-errors";
+import { reportFailure } from "@/lib/diagnostics";
 
 type State = { error?: string };
-const messages = {
-  invalid_input: "Проверьте заполненные поля, даты и ссылки.",
-  invalid_transition: "Состояние лота уже изменилось. Обновите страницу.",
-  reason_required: "Укажите причину и повторите действие.",
-  package_incomplete: "Проверьте обязательные документы и подтвердите комплектность.",
-  not_found: "Запись недоступна. Вернитесь к списку тендеров.",
-  conflict: "Проверьте номер закупки и лотов: такая запись уже есть.",
-  storage_failure: "Данные не сохранились. Попробуйте ещё раз.",
-};
 const value = (form: FormData, key: string) => {
   const field = form.get(key);
   return typeof field === "string" ? field.trim() : "";
@@ -38,11 +31,6 @@ function scaledDecimal(text: string) {
   if (!text) return null;
   const value = z.string().regex(/^-?\d{1,13}(?:[.,]\d{1,2})?$/).parse(text);
   return Math.round(Number(value.replace(",", ".")) * 100);
-}
-function describe(error: unknown): State {
-  if (error instanceof TenderWorkflowError) return { error: messages[error.code] };
-  if (error instanceof z.ZodError || error instanceof RangeError) return { error: messages.invalid_input };
-  return { error: messages.storage_failure };
 }
 function refresh(lotId?: string) {
   revalidatePath("/attention");
@@ -81,6 +69,7 @@ export async function addTender(_previous: State, form: FormData): Promise<State
   }
   // Creation has committed. A transient calculation failure must not encourage duplicate entry.
   const results = await Promise.allSettled(lotIds.map((id) => scope.generateFeasibilityCheck(id, new Date())));
+  for (const result of results) if (result.status === "rejected") reportFailure("action.feasibility", result.reason);
   refresh();
   redirect(results.some(({ status }) => status === "rejected") ? "/tenders?check=1" : "/tenders");
 }

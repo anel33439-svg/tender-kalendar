@@ -35,13 +35,7 @@ export const readinessLabels = {
   unknown_expiry: "Проверьте срок действия", not_applicable: "Не применим",
 };
 export const eventLabels = { official: "Официальный", manual: "Введён вручную", internal: "Внутренний" };
-export const lotMilestones = [
-  { label: "Окончание подачи", fieldLabel: "Ручной срок подачи заявки", official: "sourceSubmissionAt", manual: "manualSubmissionAt" },
-  { label: "Дата процедуры", fieldLabel: "Ручная дата процедуры", official: "sourceProcedureAt", manual: "manualProcedureAt" },
-  { label: "Обеспечение заявки", fieldLabel: "Ручной срок обеспечения заявки", official: "sourceBidSecurityAt", manual: "manualBidSecurityAt" },
-  { label: "Обеспечение контракта", fieldLabel: "Ручной срок обеспечения контракта", official: "sourceContractSecurityAt", manual: "manualContractSecurityAt" },
-  { label: "Срок подписания", fieldLabel: "Ручной срок подписания контракта", official: "sourceContractSigningAt", manual: "manualContractSigningAt" },
-] as const;
+export { lotMilestones } from "@/domain/tenders/milestones";
 export function timeLabel(date: Date | string, zone: string) {
   return new Intl.DateTimeFormat("ru-RU", {
     timeZone: zone, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",

@@ -15,3 +15,10 @@ it("returns fixed failure statuses without leaking database errors", async () =>
   expect(response.body.database).toBe("unavailable");
   expect(JSON.stringify(response)).not.toContain("secret");
 });
+it("still rejects a heartbeat genuinely ahead of the completion clock", async () => {
+  const response = await healthResponse(async () => ({
+    lastSeenAt:new Date(+now+1),sourceFreshness:"fresh",
+  }), () => now);
+  expect(response.status).toBe(503);
+  expect(response.body.worker).toBe("stale");
+});

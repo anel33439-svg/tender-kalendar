@@ -27,8 +27,8 @@ export function createNotifications(scope: ReturnType<Db["forOrganization"]>, ap
     const { settings, enabled } = await enabledChannels();
     if (!enabled.length) return [];
     const { timezone } = await scope.getOrganization();
-    const events = reminderContexts(await scope.getDashboardData(), timezone, now, settings);
-    const done = new Set((await store.history()).filter(r => r.status === "sent" || r.status === "failed")
+    const events = reminderContexts(await scope.getDashboardData({ activeOnly: true }), timezone, now, settings);
+    const done = new Set((await store.finished([...events.keys()]))
       .map(r => r.channel + "/" + r.eventId));
     return [...events.keys()].filter(id => enabled.some(c => !done.has(c + "/" + id)));
   }
@@ -44,9 +44,13 @@ export function createNotifications(scope: ReturnType<Db["forOrganization"]>, ap
       if (!enabled.includes(channel)) continue;
       attempted = true;
       const { timezone } = await scope.getOrganization();
-      const data = await scope.getDashboardData();
       const event = source ? await store.sourceEvent(eventId) : undefined;
       if (source && !event) return;
+      const [kind, id] = eventId.split(":");
+      if (!source && (!z.uuid().safeParse(id).success || !["task", "missing-date", "doc", "decision"].includes(kind))) return;
+      const selection = event ? { noticeId: event.noticeId, snapshotId: event.snapshotId ?? undefined } :
+        kind === "doc" ? { documentId: id } : kind === "decision" ? { lotId: id } : { taskId: id };
+      const data = await scope.getDashboardData(selection);
       const context = event ? sourceContext(data, event) : reminderContexts(data, timezone, now, settings).get(eventId);
       if (!context) return;
       const message = formatMessage(context, timezone, appUrl);
@@ -61,6 +65,8 @@ export function createNotifications(scope: ReturnType<Db["forOrganization"]>, ap
           error = failure instanceof DeliveryError ? failure.code : "uncertain";
         }
         row = await store.finish(input, row.attempts, externalId, error);
+        // A newer attempt owns the receipt; never overwrite it or acknowledge on its behalf.
+        if (!row) throw new Error("Retry delivery");
       }
       if (row.status !== "sent") success = false;
       if (row.status === "retry") retry = true;

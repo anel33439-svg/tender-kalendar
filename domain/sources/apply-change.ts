@@ -14,6 +14,7 @@ import { cleanSnapshotLinks, diffSnapshots, normalizeSnapshot, snapshotHash } fr
 import { isPending, rescheduleTasks } from "./reschedule";
 import { lotDateFields, sourceErrorCodes } from "./types";
 import type { SourceChange, SourceErrorCode, SourceLot } from "./types";
+import { parseDomainInput as parse } from "../shared/validation";
 
 export interface ApplySourceChangesInput {
   noticeId: string;
@@ -34,11 +35,6 @@ const dateFields = {
   contractSecurityAt: "sourceContractSecurityAt", contractSigningAt: "sourceContractSigningAt",
 } as const satisfies Record<(typeof lotDateFields)[number], keyof TenderLot>;
 
-function parse<Shape extends z.ZodType>(schema: Shape, value: unknown): z.output<Shape> {
-  const result = schema.safeParse(value);
-  if (!result.success) throw new TenderWorkflowError("invalid_input");
-  return result.data;
-}
 
 function officialDates(lot: SourceLot) {
   return {

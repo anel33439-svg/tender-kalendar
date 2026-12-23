@@ -37,7 +37,8 @@ export function taskDates(lot: TenderLot, anchor: TaskRule["anchor"]): [official
   }
 }
 
-export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: BusinessCalendar, now: Date) {
+export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: BusinessCalendar, now: Date,
+  overrides: ReadonlyMap<string, Date | null> = new Map()) {
   type Schedule = Pick<LotTask, "officialDeadlineAt" | "internalDeadlineAt" | "plannedStartAt" | "scheduleState">;
   const successors = new Map<string, TaskRule[]>();
   for (const rule of rules) {
@@ -60,17 +61,22 @@ export function scheduleTasks(rules: TaskRule[], lot: TenderLot, calendar: Busin
     const eventDeadlineAt = internalDeadlineAt;
     for (const successor of successors.get(rule.key) ?? []) {
       const next = schedule(successor);
-      const handoff = next.plannedStartAt ?? next.internalDeadlineAt;
+      const override = overrides.get(successor.key);
+      const limit = override && next.officialDeadlineAt && next.officialDeadlineAt < override ? next.officialDeadlineAt : override;
+      const handoff = next.plannedStartAt ?? limit ?? next.internalDeadlineAt;
       if (internalDeadlineAt && handoff && handoff < internalDeadlineAt) internalDeadlineAt = handoff;
     }
     let plannedStartAt: Date | null = null;
     let scheduleState: Schedule["scheduleState"] = internalDeadlineAt ? "unconfigured" : "awaiting_date";
-    if (internalDeadlineAt && rule.duration) {
+    const override = overrides.get(rule.key);
+    let effectiveDeadline = override ?? internalDeadlineAt;
+    if (officialDeadlineAt && effectiveDeadline && officialDeadlineAt < effectiveDeadline) effectiveDeadline = officialDeadlineAt;
+    if (effectiveDeadline && rule.duration) {
       // Work must fit before the handoff. An event-anchored reminder can be
       // pulled forward by a handoff, but does not reserve extra days of work.
-      const anchor = rule.durationBasis === "anchor_offset" ? eventDeadlineAt ?? internalDeadlineAt : internalDeadlineAt;
+      const anchor = override ? effectiveDeadline : rule.durationBasis === "anchor_offset" ? eventDeadlineAt ?? effectiveDeadline : effectiveDeadline;
       const result = calculateLatestStart({ anchor, duration: rule.duration, calendar, now });
-      plannedStartAt = result.latestStart > internalDeadlineAt ? internalDeadlineAt : result.latestStart;
+      plannedStartAt = result.latestStart > effectiveDeadline ? effectiveDeadline : result.latestStart;
       scheduleState = plannedStartAt < now ? "critical_insufficient_time"
         : plannedStartAt.getTime() === now.getTime() ? "due" : "normal";
     }

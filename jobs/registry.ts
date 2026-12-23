@@ -1,5 +1,7 @@
 import type { PgBoss } from "pg-boss";
 import { z } from "zod";
+import { reportFailure } from "../lib/diagnostics";
+import { deliveryPolicy, sourcePolicy } from "../domain/operations/policy";
 import type { EisSource } from "../integrations/eis/source";
 import type { createNotifications } from "./notifications";
 import type { createSourceJobs } from "./source-sync";
@@ -11,7 +13,7 @@ export interface WorkerDependencies {
   now?: () => Date;
 }
 
-const interval = 10800;
+const interval = sourcePolicy.dispatchSeconds;
 const syncPayload = z.strictObject({ organizationId: z.uuid(), noticeId: z.uuid(), windowStart: z.int() });
 
 export async function registerJobs(boss: PgBoss, { store, source, notifications, now = () => new Date() }: WorkerDependencies) {
@@ -26,7 +28,7 @@ export async function registerJobs(boss: PgBoss, { store, source, notifications,
     for (const { eventId } of await store.pending(now())) {
       await boss.send("notification.deliver", { organizationId, eventId }, {
         singletonKey: organizationId + "/" + eventId,
-        retryDelay: 65, retryLimit: 3,
+        retryDelay: deliveryPolicy.retryDelaySeconds, retryLimit: deliveryPolicy.queueRetryLimit,
       });
       // A null result also confirms an existing exclusive job. Rotate it out of the batch.
       await store.markQueued(eventId, now());
@@ -37,7 +39,8 @@ export async function registerJobs(boss: PgBoss, { store, source, notifications,
     await boss.work(queue, async jobs => {
       try {
         for (const job of jobs) await process(job.data);
-      } catch {
+      } catch (error) {
+        reportFailure("worker.job", error);
         // pg-boss persists rejected handler errors.
         throw new Error("Worker job failed");
       }
@@ -76,7 +79,7 @@ export async function registerJobs(boss: PgBoss, { store, source, notifications,
     if (notifications?.enabled) {
       for (const eventId of await notifications.reminders(time)) {
         await boss.send("notification.deliver", { organizationId, eventId }, {
-          singletonKey: organizationId + "/" + eventId, retryDelay: 65, retryLimit: 3,
+          singletonKey: organizationId + "/" + eventId, retryDelay: deliveryPolicy.retryDelaySeconds, retryLimit: deliveryPolicy.queueRetryLimit,
         });
       }
     }

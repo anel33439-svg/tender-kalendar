@@ -80,7 +80,7 @@ describe("lot preparation plans", () => {
       scheduleState: "unconfigured", status: "in_progress", comment: "Awaiting director review", executorRole: "director",
     });
     expect(tasks.find(({ key }) => key === "contract_security")).toMatchObject({
-      internalDeadlineAt: manualContractSigningAt, officialDeadlineAt: new Date("2026-09-08T11:00:00Z"),
+      internalDeadlineAt: manualDeadlineAt, officialDeadlineAt: new Date("2026-09-08T11:00:00Z"),
     });
     expect(tasks.find(({ key }) => key === "technical_proposal"))
       .toEqual(plan.tasks.find(({ key }) => key === "technical_proposal"));

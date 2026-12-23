@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: tender_calendar
       POSTGRES_USER: tender_calendar
-      POSTGRES_PASSWORD: local-dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -20,7 +20,7 @@ services:
     environment:
       POSTGRES_DB: tender_calendar_test
       POSTGRES_USER: tender_calendar
-      POSTGRES_PASSWORD: local-test
+      POSTGRES_PASSWORD: ${POSTGRES_TEST_PASSWORD:?Set POSTGRES_TEST_PASSWORD in .env}
     ports:
       - "127.0.0.1:5433:5432"
     tmpfs:

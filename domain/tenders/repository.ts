@@ -21,13 +21,9 @@ import {
 import type { CreateLotInput, CreateNoticeInput, LotReadinessInput, LotTransition, TenderLot, TenderNotice } from "./types";
 import { canTransitionLot, resolveLotTransition, TenderWorkflowError } from "./workflow";
 import { recordLotTransition } from "./workflow-store";
+import { boundedText, externalUrl as webUrl, parseDomainInput as parseInput } from "../shared/validation";
 
 const id = z.uuid();
-const boundedText = (max: number) => z.string().trim().min(1).max(max).refine((value) => !value.includes("\0"));
-const webUrl = boundedText(2048).refine((value) => {
-  const url = URL.parse(value);
-  return url !== null && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
-});
 const createNoticeInput = z.object({
   source: z.enum(tenderSources),
   sourceReference: boundedText(128).nullish(),
@@ -83,11 +79,6 @@ const lotAssessmentInput = z.strictObject({
   keyRisks: boundedText(maxReasonLength).nullable(),
 });
 
-function parseInput<Shape extends z.ZodType>(shape: Shape, input: unknown): z.output<Shape> {
-  const parsed = shape.safeParse(input);
-  if (!parsed.success) throw new TenderWorkflowError("invalid_input");
-  return parsed.data;
-}
 
 type TenderConnection<Driver extends PgQueryResultHKT> =
   Pick<PgDatabase<Driver, typeof schema>, "select" | "insert" | "update">;

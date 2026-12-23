@@ -1,17 +1,12 @@
 import { Temporal } from "@js-temporal/polyfill";
 import type { createDashboardRepository } from "./dashboard-repository";
 import { checklistDocumentReadiness, evaluatePackageReadiness, submissionDeadline } from "./plan";
-import type { LotStatus, TenderLot } from "./types";
+import type { TenderLot } from "./types";
+import { activeLot, preSubmissionStatuses, taskActive, taskTiming } from "./task-policy";
+import { lotMilestones } from "./milestones";
+export { activeLot } from "./task-policy";
 
 type DashboardData = Awaited<ReturnType<ReturnType<typeof createDashboardRepository>["getDashboardData"]>>;
-export const activeLot = (lot: TenderLot) => lot.sourceListed &&
-  !(["lost", "rejected", "contract_signed", "declined", "cancelled", "archived"] as LotStatus[]).includes(lot.status);
-const openTask = (status: string, scheduleState: string) =>
-  !["done", "not_participating"].includes(status) && scheduleState !== "satisfied_by_dossier";
-
-const preSubmissionStatuses: ReadonlySet<LotStatus> = new Set([
-  "found", "assessment", "awaiting_decision", "participating", "preparation", "ready",
-]);
 
 export function dashboardReadiness(data: DashboardData, zone: string) {
   const plans = new Map(data.plans.map((plan) => [plan.lotId, plan]));
@@ -26,13 +21,7 @@ export function dashboardReadiness(data: DashboardData, zone: string) {
   }));
 }
 
-const milestones = [
-  ["Подача заявки", "sourceSubmissionAt", "manualSubmissionAt"],
-  ["Обеспечение заявки", "sourceBidSecurityAt", "manualBidSecurityAt"],
-  ["Процедура", "sourceProcedureAt", "manualProcedureAt"],
-  ["Обеспечение контракта", "sourceContractSecurityAt", "manualContractSecurityAt"],
-  ["Подписание контракта", "sourceContractSigningAt", "manualContractSigningAt"],
-] as const;
+const milestones = lotMilestones.map(m => [m.calendarLabel, m.official, m.manual] as const);
 export type DashboardEvent = {
   id: string;
   lotId: string;
@@ -56,7 +45,7 @@ export function calendarEvents(data: DashboardData): DashboardEvent[] {
   for (const task of data.tasks) {
     const lot = listed.get(task.lotId);
     const at = task.manualDeadlineAt ?? task.internalDeadlineAt;
-    if (!lot || !at || !openTask(task.status, task.scheduleState)) continue;
+    if (!lot || !at || !taskActive(lot, task)) continue;
     events.push({
       id: task.id, lotId: lot.id, lotTitle: lot.title, title: task.title, at: at.toISOString(),
       kind: task.manualDeadlineAt ? "manual" : "internal",
@@ -84,11 +73,14 @@ export function attentionQueue(data: DashboardData, zone: string, now: Date): At
 
   for (const task of data.tasks) {
     const lot = listed.get(task.lotId);
-    if (!lot || !openTask(task.status, task.scheduleState)) continue;
-    if (task.scheduleState === "critical_insufficient_time") {
-      fromLot(lot, "critical", task.id, task.title, task.plannedStartAt, "#task-" + task.id);
-    } else if (task.status === "not_started" && task.plannedStartAt && task.plannedStartAt <= now) {
-      fromLot(lot, "due", task.id, task.title, task.plannedStartAt, "#task-" + task.id);
+    if (!lot || !taskActive(lot, task)) continue;
+    const timing = taskTiming(task);
+    if (timing.missingDate) {
+      fromLot(lot, "owner", task.id, "Указать дату: " + task.title, null, "#task-" + task.id);
+    } else if (timing.critical) {
+      fromLot(lot, "critical", task.id, task.title, timing.start, "#task-" + task.id);
+    } else if (task.status === "not_started" && timing.start && timing.start <= now) {
+      fromLot(lot, "due", task.id, task.title, timing.start, "#task-" + task.id);
     } else if (!task.executorRole && !task.executorLabel) {
       fromLot(lot, "owner", task.id, "Назначить ответственного: " + task.title, task.internalDeadlineAt, "#task-" + task.id);
     }

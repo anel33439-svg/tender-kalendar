@@ -1,4 +1,5 @@
 import { PgBoss } from "pg-boss";
+import { eq } from "drizzle-orm";
 import { registerJobs } from "../../jobs/registry";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { auditLog, notificationDeliveries, organizationMembers, organizations, users, tenderNotices, tenderLots,
@@ -28,6 +29,31 @@ beforeAll(async () => {
     anchor: "submission", scheduleState: "normal", plannedStartAt: now });
 }, 20000);
 afterAll(() => fixture?.close());
+
+it("handles a stale sender finishing after a replacement claim without a TypeError", async () => {
+  const scope = fixture.db.forOrganization(userId, organizationId);
+  const [event] = await fixture.privilegedDb.insert(sourceEvents).values({ organizationId, noticeId,
+    kind: "source.stale", severity: "critical", detectedAt: now }).returning();
+  let release!: (value: { externalId: string }) => void;
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const pending = new Promise<{ externalId: string }>(resolve => { release = resolve; });
+  const send = vi.fn().mockImplementationOnce(() => { entered(); return pending; })
+    .mockResolvedValue({ externalId: "replacement" });
+  const worker = createNotifications(scope, "https://example.org", { telegram: { send } });
+  const first = worker.deliver(event.id, now);
+  const observed = first.then(() => null, error => error);
+  await started;
+  await worker.deliver(event.id, new Date(+now + 60000));
+  release({ externalId: "stale" });
+  const failure = await observed;
+  expect(failure).not.toBeInstanceOf(TypeError);
+  expect(failure === null || failure.message === "Retry delivery").toBe(true);
+  expect((await scope.notifications.history()).find(row => row.eventId === event.id))
+    .toMatchObject({ status: "sent", attempts: 2, externalId: "replacement" });
+  await fixture.privilegedDb.delete(notificationDeliveries).where(eq(notificationDeliveries.eventId, event.id));
+  await fixture.privilegedDb.delete(sourceEvents).where(eq(sourceEvents.id, event.id));
+});
 
 it("sends once for replayed manual reminders and rechecks moved, completed and cancelled work", async () => {
   const send = vi.fn().mockResolvedValue({ externalId: "one" });
@@ -113,6 +139,17 @@ it("ends an expired fourth claim with uncertain delivery instead of sending a fi
   expect(await claim(239999)).toMatchObject({ status: "retry" });
   expect(await claim(240000)).toMatchObject({ status: "failed", attempts: 4, error: "uncertain" });
   expect(await claim(300000)).toMatchObject({ status: "failed", attempts: 4, error: "uncertain" });
+});
+
+it("checks terminal delivery state only for the requested events", async () => {
+  const store = fixture.db.forOrganization(userId, organizationId).notifications;
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  for (const eventId of ids) await store.queueNotification({ eventId, channel: "max", now });
+  await store.finish({ eventId: ids[0], channel: "max", now }, 1, "receipt", null);
+  await store.finish({ eventId: ids[1], channel: "max", now }, 1, null, "rejected");
+  expect(await store.finished([ids[0], ids[2]])).toEqual([{ eventId: ids[0], channel: "max" }]);
+  expect(await store.finished([])).toEqual([]);
+  for (const eventId of ids) await fixture.privilegedDb.delete(notificationDeliveries).where(eq(notificationDeliveries.eventId, eventId));
 });
 
 it("uses bound specialist chats, plain messages and safe errors", async () => {

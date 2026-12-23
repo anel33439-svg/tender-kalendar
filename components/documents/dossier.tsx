@@ -12,7 +12,8 @@ export function DossierForm({ kind, entry, selectedPath }: {
 }) {
   return <ActionForm action={saveDossier.bind(null, kind, entry?.id ?? null, selectedPath ?? null)}
     className="stack-form document-form" preserveFields>
-    {selectedPath && <p className="document-path">Выбрано на Диске: {selectedPath.slice("disk:/".length)}</p>}
+    {selectedPath && <p className="document-path">Выбрано на Диске: {selectedPath.slice("disk:/".length)}.
+      Версия будет взята из выбранного файла, если поле оставить пустым. Проверьте даты действия нового документа.</p>}
     <div className="fields">
       <label className="field">Название<input name="title" maxLength={250} required
         defaultValue={entry?.title ?? selectedPath?.split("/").at(-1)} /></label>
@@ -20,7 +21,7 @@ export function DossierForm({ kind, entry, selectedPath }: {
       <label className="field">Дата выдачи<input type="date" name="issuedOn" defaultValue={entry?.issuedOn ?? ""} /></label>
       <label className="field">Действует до<input type="date" name="expiresOn" defaultValue={entry?.expiresOn ?? ""} /></label>
       <label className="field">Допустимый возраст в днях<input type="number" min={0} max={3660} step={1} name="maxAgeDays" defaultValue={entry?.maxAgeDays ?? ""} /></label>
-      <label className="field">Версия<input name="version" maxLength={100} defaultValue={entry?.version ?? ""} /></label>
+      <label className="field">Версия<input name="version" maxLength={100} defaultValue={selectedPath ? "" : entry?.version ?? ""} /></label>
       <label className="field">Ответственный<select name="ownerRole" defaultValue={entry?.ownerRole ?? ""}>
         <option value="">Не указан</option>
         {Object.entries(executorLabels).map(([role, label]) => <option key={role} value={role}>{label}</option>)}

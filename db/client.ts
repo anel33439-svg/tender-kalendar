@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { BusinessCalendar, parsePlainDate } from "../domain/calendar/business-calendar";
+import { recalculateOrganization } from "../domain/calendar/recalculate";
 import type { CalendarDayInput } from "../domain/calendar/types";
 import type { PlanConnection } from "../domain/tenders/plan-repository";
 import { createMetrics } from "../domain/metrics/queries";
@@ -15,6 +16,7 @@ import { DiskError, type DiskSettings } from "../integrations/yandex-disk/types"
 import type { SpecialistSession } from "../lib/auth-config";
 import { createPrivilegedDb } from "./privileged";
 import { pilot } from "./pilot";
+import { reportFailure } from "../lib/diagnostics";
 import * as schema from "./schema";
 import {
   auditAction, auditLog, auditObjectType, businessCalendarDays, organizationMembers, organizations, users,
@@ -189,6 +191,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
           },
         });
         await tx.insert(auditLog).values({ userId, organizationId, action: "calendar.update", objectType: "organization", objectId: organizationId });
+        await recalculateOrganization(tx, organizationId, new Date());
       });
     }
 
@@ -217,6 +220,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
       } catch (error) {
         if (error instanceof OrganizationScopeError || error instanceof TenderWorkflowError) throw error;
         // Driver errors can contain SQL parameters. Translate only after rollback.
+        reportFailure("database.operation", error);
         throw new TenderWorkflowError("storage_failure");
       }
     }
@@ -231,6 +235,7 @@ export function createTenantBoundary<DriverResult extends PgQueryResultHKT>(
           });
         } catch (error) {
           if (error instanceof OrganizationScopeError || error instanceof DiskError) throw error;
+          reportFailure("disk.operation", error);
           throw new DiskError("provider_unavailable");
         }
       });

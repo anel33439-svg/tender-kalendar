@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, inArray, eq, isNull } from "drizzle-orm";
+import { and, asc, inArray, notInArray, eq, isNull } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import type * as schema from "../../db/schema";
@@ -23,7 +23,8 @@ import { tenderProcedures } from "./types";
 import type { TenderLot } from "./types";
 import { observeReadiness, observeSecurity } from "./observations";
 import { TenderWorkflowError } from "./workflow";
-import { rescheduleTasks } from "../sources/reschedule";
+import { isPending, rescheduleTasks } from "../sources/reschedule";
+import { parseDomainInput as parsePlanValue } from "../shared/validation";
 
 const id = z.uuid();
 const comment = boundedText(documentCommentLimit).nullish();
@@ -67,11 +68,6 @@ const dossierInput = z.object({
   comment,
 }).refine(({ issuedOn, expiresOn }) => !issuedOn || !expiresOn || expiresOn >= issuedOn);
 
-export function parsePlanValue<Shape extends z.ZodType>(shape: Shape, input: unknown): z.output<Shape> {
-  const parsed = shape.safeParse(input);
-  if (!parsed.success) throw new TenderWorkflowError("invalid_input");
-  return parsed.data;
-}
 
 export type PlanConnection<Driver extends PgQueryResultHKT> =
   Pick<PgDatabase<Driver, typeof schema>, "select" | "insert" | "update">;
@@ -192,12 +188,14 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
           .onConflictDoUpdate({
             target: [lotTasks.organizationId, lotTasks.lotId, lotTasks.phase, lotTasks.key],
             set: { officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState },
+            setWhere: notInArray(lotTasks.status, ["done", "not_participating"]),
           });
       }
-      const activeKeys = new Set(critical.map((task) => task.key));
+      await rescheduleTasks(tx, lot, now, { procedure: template.procedure, submissionChanged: true });
       const tasks = await tx.select().from(lotTasks).where(and(tasksFilter(lotId), eq(lotTasks.phase, "preliminary")))
         .orderBy(asc(lotTasks.key));
-      return { warnings: tasks.filter((task) => activeKeys.has(task.key)), awaitingSubmissionDate: !submissionDeadline(lot) };
+      return { warnings: tasks.filter(task => isPending(task) && task.scheduleState === "critical_insufficient_time"),
+        awaitingSubmissionDate: !submissionDeadline(lot) };
     });
   }
 
@@ -289,7 +287,7 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         diskResourceId: disk === undefined ? undefined : disk?.resourceId ?? null };
       // Use the same lot-before-dossier lock order as submission.
       const active = await tx.select().from(tenderLots).where(and(eq(tenderLots.organizationId, organizationId),
-        inArray(tenderLots.status, ["participating", "preparation", "ready"]))).orderBy(tenderLots.id).for("update");
+        inArray(tenderLots.status, ["found", "assessment", "awaiting_decision", "participating", "preparation", "ready"]))).orderBy(tenderLots.id).for("update");
       if (!id) {
         const [created] = await tx.insert(dossierDocuments).values({ ...document, organizationId }).returning();
         await tx.insert(auditLog).values({ organizationId, userId, action: "document.update", objectType: "document", objectId: created.id });
@@ -318,12 +316,12 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
   }
 
   async function refreshSummary(tx: PlanConnection<Driver>, lot: TenderLot, dossierChanged = false) {
-    if (lot.planStatus !== "generated") return false;
     if (dossierChanged) {
       const [notice] = await tx.select({ procedure: tenderNotices.procedure }).from(tenderNotices)
         .where(and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, lot.noticeId)));
       await rescheduleTasks(tx, lot, new Date(), { procedure: notice.procedure, submissionChanged: false, dossierChanged: true });
     }
+    if (lot.planStatus !== "generated") return false;
     const ready = await observeReadiness(tx, lot, await timezone(tx), new Date());
     await tx.update(tenderLots).set({ documentReadiness: ready ? "ready" : "incomplete" }).where(lotFilter(lot.id));
     return ready;
@@ -409,6 +407,12 @@ export function createPlanRepository<Driver extends PgQueryResultHKT>(
         completedAt: changes.status && changes.status !== existing.status ?
           (changes.status === "done" ? new Date() : null) : undefined,
       }).where(filter).returning();
+      if (changes.manualDeadlineAt !== undefined) {
+        const [notice] = await tx.select({ procedure: tenderNotices.procedure }).from(tenderNotices)
+          .where(and(eq(tenderNotices.organizationId, organizationId), eq(tenderNotices.id, lot.noticeId)));
+        await rescheduleTasks(tx, lot, new Date(), { procedure: notice.procedure, submissionChanged: false, taskChanged: existing.id });
+        return (await tx.select().from(lotTasks).where(filter))[0];
+      }
       return saved;
     });
   }

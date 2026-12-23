@@ -4,6 +4,7 @@ import { createBoss } from "../jobs/boss";
 import { configuredProviders, createNotifications } from "../jobs/notifications";
 import { registerJobs } from "../jobs/registry";
 import { getEnv } from "../lib/env";
+import { reportFailure } from "../lib/diagnostics";
 
 async function start() {
   const env = getEnv();
@@ -23,13 +24,14 @@ async function start() {
     const notifications = createNotifications(scope, env.APP_URL, configuredProviders(env));
     // No live EIS adapter until the approved source gate opens.
     await registerJobs(boss, { store: scope.sourceJobs, source: null, notifications });
-  } catch {
+  } catch (error) {
+    reportFailure("worker.startup", error);
     await shutdown();
     throw new Error("Worker startup failed");
   }
   for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.once(signal, () => shutdown().catch(() => {
-      console.error("Worker shutdown failed");
+    process.once(signal, () => shutdown().catch((error) => {
+      reportFailure("worker.shutdown", error);
       process.exitCode = 1;
     }));
   }

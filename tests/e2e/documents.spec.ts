@@ -49,6 +49,22 @@ test("connects separately, links a Disk file through metadata, and revokes conse
   await picker.getByRole("button", { name: "Сохранить документ" }).click();
   await expect(region.getByText("Действует", { exact: true })).toBeVisible();
   await expect(region.getByRole("link", { name: "лицензия.pdf" })).toHaveAttribute("href", /^https:\/\/disk\.yandex\.ru\/client\/disk\//);
+  const entry = region.locator("li").filter({ has: page.getByRole("link", { name: "лицензия.pdf", exact: true }) });
+  await entry.getByText("Изменить сведения", { exact: true }).click();
+  await entry.getByLabel("Версия", { exact: true }).fill("OLD-V1");
+  await entry.getByRole("button", { name: "Сохранить документ" }).click();
+  await expect(entry.locator("form")).toHaveAttribute("aria-busy", "false");
+  await page.reload();
+  await entry.getByText("Изменить сведения", { exact: true }).click();
+  await expect(entry.getByLabel("Версия", { exact: true })).toHaveValue("OLD-V1");
+  await entry.getByRole("link", { name: "Заменить с Диска" }).click();
+  await page.getByRole("link", { name: "Документы компании", exact: true }).click();
+  await page.getByRole("link", { name: "Выбрать лицензия.pdf" }).click();
+  await expect(picker.getByLabel("Версия", { exact: true })).toHaveValue("");
+  await picker.getByRole("button", { name: "Сохранить документ" }).click();
+  await expect(picker).toHaveCount(0);
+  await entry.getByText("Изменить сведения", { exact: true }).click();
+  await expect(entry.getByLabel("Версия", { exact: true })).toHaveValue("2026-12-18T09:00:00Z");
   const rendered = [await page.content(), await (await page.request.get("/api/auth/session")).text(),
     await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } })), ...consoleMessages].join(" ");
   for (const secret of ["playwright-disk-access-secret", "playwright-disk-refresh-secret", "playwright-disk-app-secret"]) {

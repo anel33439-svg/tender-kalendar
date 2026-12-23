@@ -13,7 +13,7 @@ import type { SourceNotice } from "./types";
 
 export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   tx: PlanConnection<Driver>, lot: TenderLot, now: Date,
-  source: { procedure: SourceNotice["procedure"]; submissionChanged: boolean; dossierChanged?: boolean },
+  source: { procedure: SourceNotice["procedure"]; submissionChanged: boolean; dossierChanged?: boolean; taskChanged?: string },
 ): Promise<string[]> {
   const lotFilter = and(eq(lotTasks.organizationId, lot.organizationId), eq(lotTasks.lotId, lot.id));
   const tasks = await tx.select().from(lotTasks).where(lotFilter);
@@ -34,7 +34,8 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   ));
   // Dossier edits affect acquisition work and its connected dependency graph only.
   const affected = new Set([...dossier.changed, ...dossier.satisfied, ...dossier.resumed]);
-  if (source.dossierChanged && !source.submissionChanged) {
+  if (source.taskChanged) affected.add(source.taskChanged);
+  if ((source.dossierChanged || source.taskChanged) && !source.submissionChanged) {
     let expanded = true;
     while (expanded) {
       expanded = false;
@@ -63,18 +64,16 @@ export async function rescheduleTasks<Driver extends PgQueryResultHKT>(
   }));
   const current = new Map(tasks.map((task) => [task.id, task]));
   for (const { key, officialDeadlineAt, internalDeadlineAt, plannedStartAt: proposedStart, scheduleState: proposedState } of
-    scheduleTasks(rules, lot, calendar, now)) {
+    scheduleTasks(rules, lot, calendar, now, new Map(tasks.map(task => [task.id, task.manualDeadlineAt])))) {
     const task = current.get(key)!;
-    if (source.dossierChanged && !source.submissionChanged && !affected.has(key)) continue;
+    if ((source.dossierChanged || source.taskChanged) && !source.submissionChanged && !affected.has(key)) continue;
     if (!isPending(task) || (inactiveDossierTaskIds.has(key) && !dossier.satisfied.has(key))) continue;
     const plannedStartAt = dossier.satisfied.has(key) ? null : proposedStart;
     const scheduleState = dossier.satisfied.has(key) ? "satisfied_by_dossier" : proposedState;
     const datesUnchanged = task.officialDeadlineAt?.getTime() === officialDeadlineAt?.getTime() &&
       task.internalDeadlineAt?.getTime() === internalDeadlineAt?.getTime() &&
       task.plannedStartAt?.getTime() === plannedStartAt?.getTime();
-    const dossierStateChanged = task.scheduleState !== scheduleState &&
-      (dossier.resumed.has(key) || dossier.satisfied.has(key));
-    if (datesUnchanged && !dossierStateChanged) continue;
+    if (datesUnchanged && task.scheduleState === scheduleState) continue;
     await tx.update(lotTasks).set({ officialDeadlineAt, internalDeadlineAt, plannedStartAt, scheduleState })
       .where(and(lotFilter, eq(lotTasks.id, key)));
     dossier.changed.add(key);

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, notInArray } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { lotRequiredDocuments, dossierDocuments } from "../../db/schema/documents";
 import { auditLog } from "../../db/schema/audit";
@@ -12,21 +12,33 @@ export function createDashboardRepository<Driver extends PgQueryResultHKT>(
   organizationId: string, userId: string,
   withMembership: <Result>(operation: (tx: PlanConnection<Driver>) => Promise<Result>) => Promise<Result>,
 ) {
-  function getDashboardData() {
+  function getDashboardData(selection: { lotId?: string; noticeId?: string; taskId?: string; documentId?: string;
+    snapshotId?: string; activeOnly?: boolean } = {}) {
     return withMembership(async (tx) => {
       const lots = await tx.select({ lot: tenderLots, notice: tenderNotices }).from(tenderLots)
         .innerJoin(tenderNotices, and(eq(tenderLots.noticeId, tenderNotices.id),
           eq(tenderLots.organizationId, tenderNotices.organizationId)))
-        .where(eq(tenderLots.organizationId, organizationId))
+        .where(and(eq(tenderLots.organizationId, organizationId),
+          selection.lotId ? eq(tenderLots.id, selection.lotId) : undefined,
+          selection.noticeId ? eq(tenderLots.noticeId, selection.noticeId) : undefined,
+          selection.taskId ? inArray(tenderLots.id, tx.select({ id: lotTasks.lotId }).from(lotTasks)
+            .where(and(eq(lotTasks.organizationId, organizationId), eq(lotTasks.id, selection.taskId)))) : undefined,
+          selection.documentId ? inArray(tenderLots.id, tx.select({ id: lotRequiredDocuments.lotId }).from(lotRequiredDocuments)
+            .where(and(eq(lotRequiredDocuments.organizationId, organizationId), eq(lotRequiredDocuments.id, selection.documentId)))) : undefined,
+          selection.activeOnly ? and(eq(tenderLots.sourceListed, true), notInArray(tenderLots.status,
+            ["lost", "rejected", "contract_signed", "declined", "cancelled", "archived"])) : undefined))
         .orderBy(asc(tenderNotices.title), asc(tenderLots.lotNumber), asc(tenderLots.id));
-      const tasks = await tx.select().from(lotTasks).where(eq(lotTasks.organizationId, organizationId));
-      const checklist = await tx.select().from(lotRequiredDocuments).where(eq(lotRequiredDocuments.organizationId, organizationId));
+      const lotIds = lots.map(r => r.lot.id), noticeIds = [...new Set(lots.map(r => r.notice.id))];
+      const tasks = await tx.select().from(lotTasks).where(and(eq(lotTasks.organizationId, organizationId), inArray(lotTasks.lotId, lotIds)));
+      const checklist = await tx.select().from(lotRequiredDocuments).where(and(eq(lotRequiredDocuments.organizationId, organizationId), inArray(lotRequiredDocuments.lotId, lotIds)));
       const dossier = await tx.select().from(dossierDocuments).where(eq(dossierDocuments.organizationId, organizationId));
       const plans = await tx.select({
         lotId: lotParticipationPlans.lotId, checklistConfirmedAt: lotParticipationPlans.checklistConfirmedAt,
-      }).from(lotParticipationPlans).where(eq(lotParticipationPlans.organizationId, organizationId));
+      }).from(lotParticipationPlans).where(and(eq(lotParticipationPlans.organizationId, organizationId), inArray(lotParticipationPlans.lotId, lotIds)));
       const changes = await tx.select().from(sourceChanges).where(and(eq(sourceChanges.organizationId, organizationId),
-        eq(sourceChanges.reviewState, "review_required")));
+        inArray(sourceChanges.noticeId, noticeIds), selection.snapshotId ? eq(sourceChanges.snapshotId, selection.snapshotId) :
+          eq(sourceChanges.reviewState, "review_required")))
+        .orderBy(sourceChanges.lotId, sourceChanges.field, sourceChanges.id);
       return { lots, tasks, checklist, dossier, changes, plans };
     });
   }

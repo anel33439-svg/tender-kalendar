@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { deliveryPolicy } from "../operations/policy";
 
 export type NotificationMessage = { text: string };
 export type DeliveryReceipt = { externalId: string };
@@ -16,12 +17,14 @@ export function httpProvider(url: string, request: typeof fetch, headers: Record
   body: (text: string) => object, receipt: (data: unknown) => string): NotificationProvider {
   let ready = Promise.resolve();
   let next = 0;
-  async function post({ text }: NotificationMessage) {
+  async function post({ text }: NotificationMessage, expires: number) {
     if (next > Date.now()) await delay(next - Date.now());
-    next = Date.now() + 1100;
+    const remaining = expires - Date.now();
+    if (remaining <= 0) throw new DeliveryError("transient");
+    next = Date.now() + deliveryPolicy.chatIntervalMs;
     try {
       const response = await request(url, {
-        method: "POST", redirect: "error", signal: AbortSignal.timeout(10000),
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(remaining),
         headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body(text)),
       });
       if (!response.ok) {
@@ -34,7 +37,8 @@ export function httpProvider(url: string, request: typeof fetch, headers: Record
     }
   }
   return { send(input) {
-    const result = ready.then(() => post(input));
+    const expires = Date.now() + deliveryPolicy.httpTimeoutMs;
+    const result = ready.then(() => post(input, expires));
     ready = result.then(() => undefined, () => undefined);
     return result;
   } };

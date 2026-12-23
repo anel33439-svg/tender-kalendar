@@ -6,7 +6,8 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { dossierTypes, executorRoles } from "@/domain/documents/templates";
 import { createDiskConsent, diskCallbackPath, diskConsentCookie, diskConsentSeconds } from "@/integrations/yandex-disk/oauth";
-import { DiskError } from "@/integrations/yandex-disk/types";
+import { actionError as describe } from "@/lib/action-errors";
+import { reportFailure } from "@/lib/diagnostics";
 import { requireSpecialistSession } from "@/lib/auth";
 import { dashboardAccess } from "@/lib/dashboard-access";
 import { diskSettings } from "@/lib/disk-config";
@@ -17,20 +18,6 @@ function field(data: FormData, key: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function describe(error: unknown): State {
-  if (error instanceof DiskError) {
-    switch (error.code) {
-      case "revoke_pending": return { error: "Яндекс ещё не подтвердил отключение. Повторите попытку." };
-      case "unconfigured": return { error: "Настройте подключение Яндекс Диска." };
-      case "unauthorized": return { error: "Доступ к Яндекс Диску истёк. Отключите Диск и подключите его заново." };
-      case "not_found": return { error: "Эта папка или файл больше недоступны. Выберите другой." };
-      case "invalid_input":
-      case "path_conflict": return { error: "Проверьте путь на Яндекс Диске и повторите действие." };
-      default: return { error: "Яндекс Диск недоступен. Попробуйте ещё раз." };
-    }
-  }
-  return { error: "Проверьте даты, ссылку и остальные поля, затем повторите сохранение." };
-}
 
 function refresh() {
   revalidatePath("/documents");
@@ -56,7 +43,8 @@ export async function disconnectDisk(): Promise<void> {
   let outcome = "disconnected";
   try {
     await scope.yandexDisk(diskSettings()).disconnect();
-  } catch {
+  } catch (error) {
+    reportFailure("disk.operation", error);
     outcome = "retry";
   }
   refresh();

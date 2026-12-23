@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { sourceEvents } from "../../db/schema/jobs";
 import { notificationDeliveries as deliveries } from "../../db/schema/notifications";
@@ -8,6 +8,8 @@ import { activeLot, sourceFieldLabels } from "../tenders/dashboard";
 import type { createDashboardRepository } from "../tenders/dashboard-repository";
 import { checklistDocumentReadiness, submissionDeadline, taskDates } from "../tenders/plan";
 import type { NotificationMessage } from "./provider";
+import { taskActive, taskTiming } from "../tenders/task-policy";
+import { deliveryPolicy } from "../operations/policy";
 
 type Data = Awaited<ReturnType<ReturnType<typeof createDashboardRepository>["getDashboardData"]>>;
 type Context = {
@@ -40,14 +42,21 @@ function context({ notice, lot }: Data["lots"][number], anchor: Anchor = "submis
 }
 
 export function sourceContext(data: Data, event: typeof sourceEvents.$inferSelect): Context | undefined {
-  const change = data.changes.find(c => c.snapshotId === event.snapshotId);
+  const changes = data.changes.filter(c => c.snapshotId === event.snapshotId)
+    .sort((a, b) => String(a.lotId ?? "").localeCompare(String(b.lotId ?? "")) || a.field.localeCompare(b.field) || String(a.id).localeCompare(String(b.id)));
+  const change = changes[0];
   const lots = data.lots.filter(row => row.notice.id === event.noticeId);
   const row = lots.find(r => r.lot.id === change?.lotId) ?? lots.find(r => activeLot(r.lot)) ?? lots[0];
   if (!row) return;
   const base = context(row, change && sourceAnchors[change.field]);
+  const summary = changes.slice(0, 8).map(c => {
+    const lot = lots.find(r => r.lot.id === c.lotId)?.lot;
+    return (lot ? (lot.lotNumber ?? lot.title ?? "Лот").slice(0, 80) + ": " : "") + sourceFieldLabels[c.field];
+  }).join("; ");
   return { ...base, href: base.href + (change ? "#change-" + change.id : ""),
     action: "Проверить сведения ЕИС",
     risk: event.kind === "source.stale" ? "Источник давно не обновлялся" :
+      changes.length > 1 ? `Изменений: ${changes.length}. ${summary}${changes.length > 8 ? "; остальные — в карточке" : ""}` :
       change ? sourceFieldLabels[change.field] : "Изменение ЕИС" };
 }
 
@@ -66,20 +75,15 @@ export function reminderContexts(data: Data, zone: string, now: Date, settings =
     }
     const secured = ["not_required", "guarantee_issued", "deposit_transferred"].includes(lot.bidSecurityStatus);
     for (const task of data.tasks) {
-      if (task.lotId !== lot.id || ["done", "not_participating"].includes(task.status) ||
-        task.scheduleState === "satisfied_by_dossier" || (task.key === "bid_security" && secured) ||
-        (!beforeSubmission && ["submission", "bid_security"].includes(task.anchor))) continue;
-      const internal = task.manualDeadlineAt ?? task.internalDeadlineAt;
-      // Keep the override visible, but never defer an alert beyond the official limit.
-      const official = task.officialDeadlineAt;
-      const capped = official && (!internal || official <= internal);
-      const effective = capped ? official : internal;
-      const postponed = !capped && task.manualDeadlineAt &&
-        (!task.internalDeadlineAt || task.manualDeadlineAt > task.internalDeadlineAt);
-      const start = postponed ? null : task.plannedStartAt;
+      if (task.lotId !== lot.id || !taskActive(lot, task)) continue;
+      const { internal, effective, start, critical, missingDate } = taskTiming(task);
+      if (missingDate) {
+        result.set("missing-date:" + task.id, { ...base, action: "Указать дату: " + task.title,
+          risk: "Не задан обязательный срок", official: null, internal: null, href: base.href + "#task-" + task.id });
+        continue;
+      }
       const due = effective && +effective <= near;
       const begin = task.status === "not_started" && start && start <= now;
-      const critical = task.scheduleState === "critical_insufficient_time" && !postponed;
       if (!due && !begin && !critical) continue;
       const reason = task.key === "director_signature" ? "Подпись не подтверждена" :
         task.key.endsWith("_security") ? "Обеспечение не подтверждено" :
@@ -109,7 +113,7 @@ export function reminderContexts(data: Data, zone: string, now: Date, settings =
 }
 
 export type NotificationDelivery = typeof deliveries.$inferSelect;
-const maxAttempts = 4;
+const maxAttempts = deliveryPolicy.maxAttempts;
 export type NotificationEvent = Pick<NotificationDelivery, "channel" | "eventId"> & { now: Date };
 
 export function createNotificationStore<Driver extends PgQueryResultHKT>(
@@ -125,7 +129,7 @@ export function createNotificationStore<Driver extends PgQueryResultHKT>(
         status: "retry", attempts: 0, attemptedAt: now }).onConflictDoNothing();
       const [row] = await tx.select().from(deliveries).where(key(event)).for("update");
       if (row.status === "sent" || row.status === "failed") return row;
-      if (row.attempts && +now - +row.attemptedAt < 60000) return { ...row, status: "retry" as const };
+      if (row.attempts && +now - +row.attemptedAt < deliveryPolicy.claimMs) return { ...row, status: "retry" as const };
       if (row.attempts >= maxAttempts) {
         const [exhausted] = await tx.update(deliveries).set({ status: "failed", error: "uncertain" })
           .where(key(event)).returning();
@@ -151,5 +155,13 @@ export function createNotificationStore<Driver extends PgQueryResultHKT>(
   function history() {
     return scoped(tx => tx.select().from(deliveries).where(owner));
   }
-  return { queueNotification, finish, sourceEvent, history };
+  async function finished(eventIds: readonly string[]) {
+    const result: { eventId: string; channel: NotificationDelivery["channel"] }[] = [];
+    for (let offset = 0; offset < eventIds.length; offset += 500) {
+      result.push(...await scoped(tx => tx.select({ eventId: deliveries.eventId, channel: deliveries.channel }).from(deliveries)
+        .where(and(owner, inArray(deliveries.eventId, eventIds.slice(offset, offset + 500)), inArray(deliveries.status, ["sent", "failed"])))));
+    }
+    return result;
+  }
+  return { queueNotification, finish, sourceEvent, history, finished };
 }

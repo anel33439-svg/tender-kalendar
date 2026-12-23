@@ -11,3 +11,7 @@ test-results/
 
 next-env.d.ts
 *.tsbuildinfo
+
+# Локальные секреты окружения
+.envrc
+.direnv/

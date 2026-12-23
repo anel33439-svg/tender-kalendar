@@ -6,6 +6,7 @@ import { auditLog, lotObservations, lotParticipationPlans, lotStatusHistory, lot
 import type { SpecialistSession } from "../../lib/auth-config";
 import type { PlanConnection } from "../tenders/plan-repository";
 import { buildPilotReport, keys, monthOf, type Baseline, type PilotReportInput } from "./report";
+import { recalculateOrganization } from "../calendar/recalculate";
 
 const configuration = z.object({
   timezone: z.string().max(80).refine(zone => {
@@ -33,10 +34,12 @@ export function createMetrics<Driver extends PgQueryResultHKT>(
   function configure(input: z.input<typeof configuration>) {
     return scoped(async tx => {
       const { timezone, ...values } = configuration.parse(input);
+      const [previous] = await tx.select({ timezone: organizations.timezone }).from(organizations).where(organization).for("no key update");
       await tx.update(organizations).set({ timezone }).where(organization);
       await tx.insert(pilotSettings).values({ organizationId, ...values })
         .onConflictDoUpdate({ target: pilotSettings.organizationId, set: values });
       await tx.insert(auditLog).values({ ...actor, action: "settings.update" });
+      if (previous.timezone !== timezone) await recalculateOrganization(tx, organizationId, new Date());
     });
   }
   function saveBaseline(firstMonth: string, input: Baseline) {
